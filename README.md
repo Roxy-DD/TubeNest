@@ -61,7 +61,10 @@ cd TubeNest
 
 ### 打包与安装 CRX（可选）
 
-扩展也可以通过 CRX 包分发。发布到 GitHub Releases 的 `tubenest-v<版本>.crx` 由 GitHub Actions 使用项目私钥签名，安装后 Chrome 会把扩展文件复制到自己的配置目录；之后源码目录、zip 和 crx 下载文件都可以删除，不再依赖本地路径。MCP 服务是独立的 Node 文件，仍需自行保留。
+> [!WARNING]
+> **Windows / macOS 上的 Chrome 和 Edge 默认禁止安装非应用商店来源的 CRX。** 直接双击或把 `.crx` 拖入扩展管理页通常都会被浏览器拒绝，这不是安装包损坏，而是浏览器的安装策略限制。面向普通 Windows 用户，请使用下面的「加载未打包的扩展程序」方式（解压 Release 中的 zip 后加载），或把扩展上架 Chrome Web Store / 通过企业策略部署。CRX 仅适合允许离线安装的 Linux Chrome、由管理员策略管理的设备，或用于后续上架流程。
+
+发布到 GitHub Releases 的 `tubenest-v<版本>.crx` 由 GitHub Actions 使用项目私钥签名（CRX3），供允许离线安装 CRX 的环境使用。通过受支持的 CRX 方式安装后，Chrome 会把扩展文件复制到自己的配置目录，之后源码目录、zip 和 crx 下载文件都可以删除，不再依赖本地路径；MCP 服务是独立的 Node 文件，仍需自行保留。
 
 本地打包（需要本机安装 Chrome 或 Edge，可用 `CHROME_PATH` 指定路径）：
 
@@ -76,7 +79,7 @@ npm run build:crx
 
 CI 中如需自动构建 CRX 并附加到 Release，请在仓库 Settings → Secrets and variables → Actions 添加名为 `TUBENEST_CRX_KEY` 的 secret，内容为 `dist/tubenest.pem` 的 Base64 文本（或完整的 PEM 文本）。未配置该 secret 时，Actions 只构建 zip，跳过 CRX 步骤。
 
-安装 CRX：打开 `chrome://extensions`（Edge 为 `edge://extensions`）并开启「开发者模式」，把 `.crx` 文件拖入页面按提示确认。注意 Chrome / Edge 对非商店来源的 CRX 有安装策略限制：如果浏览器阻止安装，请改用上面的「加载未打包的扩展程序」方式，或通过企业策略允许该扩展 ID。通过 CRX 安装的扩展使用与私钥绑定的独立扩展 ID，和未打包安装的 ID 不同；切换安装方式前请先在整理中心导出备份，安装后再导入恢复。
+通过 CRX 安装的扩展使用与私钥绑定的独立扩展 ID `ajhmiachejgihiboglphkgefpjcnalhg`，和未打包安装的 ID 不同；切换安装方式前请先在整理中心导出备份，安装后再导入恢复。在 Windows 上若确需以 CRX 方式安装，需要由管理员配置 `ExtensionInstallSources` / `ExtensionInstallAllowlist`（Chrome 或 Edge 的企业策略）后再拖入 CRX，普通个人用户不建议为此修改浏览器策略。
 
 ### 首次使用
 
