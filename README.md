@@ -59,6 +59,25 @@ cd TubeNest
 
 也可以直接下载打包好的扩展：进入 [GitHub Releases](https://github.com/Roxy-DD/TubeNest/releases/latest) 下载最新版本的 `tubenest-v<版本>.zip`，解压后加载其中的目录。仓库源码不存放预打包 zip，所有发布包都由 GitHub Actions 在各版本测试通过后自动构建并附加到 Release。MCP 服务是独立的 Node 文件，不在扩展 zip 内，见下文。
 
+### 打包与安装 CRX（可选）
+
+扩展也可以通过 CRX 包分发。发布到 GitHub Releases 的 `tubenest-v<版本>.crx` 由 GitHub Actions 使用项目私钥签名，安装后 Chrome 会把扩展文件复制到自己的配置目录；之后源码目录、zip 和 crx 下载文件都可以删除，不再依赖本地路径。MCP 服务是独立的 Node 文件，仍需自行保留。
+
+本地打包（需要本机安装 Chrome 或 Edge，可用 `CHROME_PATH` 指定路径）：
+
+```bash
+npm run build:crx
+```
+
+脚本 [`scripts/pack-crx.mjs`](scripts/pack-crx.mjs) 会调用浏览器的 `--pack-extension` 生成：
+
+- `dist/tubenest-v<version>.crx`：可安装的 CRX3 包；
+- `dist/tubenest.pem`：签名私钥，已被 `.gitignore` 忽略，**不要提交或泄露**。后续版本必须复用同一把私钥，扩展 ID 才会保持不变，CRX 升级时才能读取原有的 `chrome.storage.local` 数据。
+
+CI 中如需自动构建 CRX 并附加到 Release，请在仓库 Settings → Secrets and variables → Actions 添加名为 `TUBENEST_CRX_KEY` 的 secret，内容为 `dist/tubenest.pem` 的 Base64 文本（或完整的 PEM 文本）。未配置该 secret 时，Actions 只构建 zip，跳过 CRX 步骤。
+
+安装 CRX：打开 `chrome://extensions`（Edge 为 `edge://extensions`）并开启「开发者模式」，把 `.crx` 文件拖入页面按提示确认。注意 Chrome / Edge 对非商店来源的 CRX 有安装策略限制：如果浏览器阻止安装，请改用上面的「加载未打包的扩展程序」方式，或通过企业策略允许该扩展 ID。通过 CRX 安装的扩展使用与私钥绑定的独立扩展 ID，和未打包安装的 ID 不同；切换安装方式前请先在整理中心导出备份，安装后再导入恢复。
+
 ### 首次使用
 
 安装并启用后，打开任意 YouTube 页面即可自动生效，不需要任何 URL 参数：
@@ -123,8 +142,8 @@ API Key 只保存在 `chrome.storage.local` 中，由 background service worker 
 
    服务同时在本机 `http://127.0.0.1:3737` 开启 HTTP 桥接，仅监听回环地址。通常 AI IDE 会作为 MCP 客户端自动启动它，不需要另开终端。
 
-2. 在整理中心打开「AI 整理」→「MCP 外部 AI」，勾选「启用本地 MCP 桥接」，点击「保存并连接」。连接成功后状态显示「已连接」。
-3. 在 AI IDE 的 MCP 配置中加入 TubeNest。整理中心的 MCP 标签会显示可直接复制的配置 JSON，并带「复制配置」按钮；不同机器的仓库路径不同，请按实际安装位置修改 `args`：
+2. 在整理中心打开「AI 整理」→「MCP 外部 AI」，填写本机 `mcp-server/server.mjs` 的绝对路径到「MCP 服务路径」，勾选「启用本地 MCP 桥接」，点击「保存并连接」。连接成功后状态显示「已连接」。这个路径只保存在当前浏览器的扩展存储中，用于生成下面的 MCP 配置。
+3. 在 AI IDE 的 MCP 配置中加入 TubeNest。整理中心的 MCP 标签会根据你填写的路径生成可直接复制的配置 JSON，并带「复制配置」按钮；未填写路径时使用占位符：
 
    ```json
    {
@@ -137,7 +156,7 @@ API Key 只保存在 `chrome.storage.local` 中，由 background service worker 
    }
    ```
 
-   如果 IDE 启动时找不到 `node`，把 `command` 改成 Node 可执行文件的绝对路径，例如 `C:\\Program Files\\nodejs\\node.exe` 或 `/usr/local/bin/node`。
+    如果 IDE 启动时找不到 `node`，把 `command` 改成 Node 可执行文件的绝对路径，例如 `C:\\Program Files\\nodejs\\node.exe` 或 `/usr/local/bin/node`。
 
 4. 在 AI IDE 里直接说「整理我的 YouTube 订阅」。外部 AI 会先读取候选频道与已有文件夹，再提交分类方案。
 
@@ -203,6 +222,7 @@ MCP 工具：
 | [`mcp-server/server.mjs`](mcp-server/server.mjs) | 零依赖 Node MCP stdio 服务与本机 HTTP 桥接 |
 | [`scripts/e2e-extension.mjs`](scripts/e2e-extension.mjs) | 加载未打包扩展的浏览器 E2E，覆盖真实 `youtube.com` 注入与 MCP 全链路 |
 | [`scripts/benchmark-performance.mjs`](scripts/benchmark-performance.mjs) | 共享逻辑热路径性能基准（174 / 1000 / 5000 频道） |
+| [`scripts/pack-crx.mjs`](scripts/pack-crx.mjs) | 用本机 Chrome/Edge 生成 CRX3 安装包与签名私钥 |
 | [`scripts/generate-icons.py`](scripts/generate-icons.py) | 用 Pillow + numpy 生成 16/48/128 图标与明暗背景预览 |
 | [`scripts/inspect-youtube.mjs`](scripts/inspect-youtube.mjs) | 开发诊断：在独立 Chrome 中检查真实 YouTube DOM 结构 |
 | [`tests/`](tests) | 共享逻辑、background AI 流程与 MCP 协议/桥接单元测试 |
@@ -239,8 +259,8 @@ npm run test:all
 
 1. **Unit**：在 Ubuntu 与 Windows 上使用 Node 22 运行单元测试；
 2. **Browser E2E**：在 Ubuntu 上使用 Chrome for Testing 打开真实 `youtube.com` 运行扩展 E2E；
-3. **Package**：全部测试通过后，从 `extension/` 构建 `tubenest-v<version>.zip`，作为 workflow artifact `tubenest-extension` 上传（构建产物只存在于 Actions 运行记录中，不提交进仓库）；
-4. **Publish GitHub Release**：仅对 `main` 的 push 执行。读取 `package.json` 的 `version`，若同名标签 `v<version>` 尚未发布，就自动创建标签与 GitHub Release，并把 zip 附加为 Release 资产，用户可直接在 [Releases](https://github.com/Roxy-DD/TubeNest/releases) 页面下载，无需登录 GitHub。
+3. **Package**：全部测试通过后，从 `extension/` 构建 `tubenest-v<version>.zip`，作为 workflow artifact `tubenest-extension` 上传（构建产物只存在于 Actions 运行记录中，不提交进仓库）；如果仓库配置了 `TUBENEST_CRX_KEY` secret，还会同时构建签名的 `tubenest-v<version>.crx` 并上传为 `tubenest-crx` artifact；
+4. **Publish GitHub Release**：仅对 `main` 的 push 执行。读取 `package.json` 的 `version`，若同名标签 `v<version>` 尚未发布，就自动创建标签与 GitHub Release，并把 zip（以及已配置密钥时的 crx）附加为 Release 资产，用户可直接在 [Releases](https://github.com/Roxy-DD/TubeNest/releases) 页面下载，无需登录 GitHub。
 
 **如何发新版本**：修改 `package.json` 中的 `version`（例如 `1.0.0` → `1.0.1`）并 push 到 `main`。Action 会自动打标签 `v1.0.1`、生成更新说明并发布新 Release；如果版本号未变而 Release 已存在，发布步骤会给出提示并跳过，不会覆盖已发布的版本。也可以在 Actions 页面手动点击「Run workflow」重新运行整条流水线。
 

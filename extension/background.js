@@ -8,6 +8,7 @@ const AI_SETTINGS_KEY = "tubenest:ai-settings:v1";
 const AI_SECRET_KEY = "tubenest:ai-secret:v1";
 const UNDO_KEY = "tubenest:undo:v1";
 const MCP_SETTINGS_KEY = "tubenest:mcp-settings:v1";
+const MCP_ENTRY_KEY = "tubenest:mcp-entry:v1";
 const DEFAULT_AI_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_AI_MODEL = "gpt-4o-mini";
 const DEFAULT_MCP_URL = "http://127.0.0.1:3737";
@@ -110,6 +111,8 @@ async function getMcpSettings() {
   const data = await chrome.storage.local.get(MCP_SETTINGS_KEY);
   const stored = data[MCP_SETTINGS_KEY] || {};
   const url = normalizeMcpUrl(stored.url) || DEFAULT_MCP_URL;
+  const entryData = await chrome.storage.local.get(MCP_ENTRY_KEY);
+  const rawEntry = typeof entryData[MCP_ENTRY_KEY] === "string" ? entryData[MCP_ENTRY_KEY].trim().slice(0, 1000) : "";
   let hasPermission = false;
   try {
     hasPermission = await chrome.permissions.contains({ origins: [`http://${new URL(url).hostname}/*`] });
@@ -117,6 +120,7 @@ async function getMcpSettings() {
   return {
     enabled: Boolean(stored.enabled),
     url,
+    entry: rawEntry,
     hasPermission,
     connected: Boolean(lastMcpSyncAt) && Date.now() - lastMcpSyncAt < 30000,
     lastSyncAt: lastMcpSyncAt || null,
@@ -129,6 +133,11 @@ async function saveMcpSettings(payload = {}) {
   const previous = await getMcpSettings();
   const enabled = Boolean(payload.enabled);
   await chrome.storage.local.set({ [MCP_SETTINGS_KEY]: { enabled, url } });
+  if (typeof payload.entry === "string") {
+    const entry = payload.entry.trim().slice(0, 1000);
+    if (entry) await chrome.storage.local.set({ [MCP_ENTRY_KEY]: entry });
+    else await chrome.storage.local.remove(MCP_ENTRY_KEY);
+  }
   if (previous.url !== url) {
     mcpAbortController?.abort();
     lastMcpSyncAt = 0;

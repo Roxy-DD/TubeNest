@@ -241,3 +241,25 @@ test("后台内存状态缓存：重复读取不重复访问存储，无变化�
   await harness.send({ type: "getState" });
   assert.equal(harness.stats.stateGets, 1, "写入后仍复用内存缓存");
 });
+
+test("MCP 设置：保存与清除通用的 MCP 服务路径，不写死本机路径", async () => {
+  const harness = createHarness(async () => ({ ok: true, json: async () => ({}), text: async () => "{}" }));
+  const initial = await harness.send({ type: "getMcpSettings" });
+  assert.equal(initial.ok, true);
+  assert.equal(initial.settings.entry, "", "默认不包含任何机器相关的 MCP 路径");
+
+  const customEntry = "E:\\Tools\\TubeNest\\mcp-server\\server.mjs";
+  const saved = await harness.send({ type: "saveMcpSettings", enabled: true, url: "http://127.0.0.1:3737", entry: customEntry });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.settings.entry, customEntry);
+  assert.equal(harness.store["tubenest:mcp-entry:v1"], customEntry);
+
+  const reloaded = await harness.send({ type: "getMcpSettings" });
+  assert.equal(reloaded.settings.entry, customEntry, "MCP 服务路径可跨读取保留");
+  assert.equal(reloaded.settings.enabled, true);
+
+  const cleared = await harness.send({ type: "saveMcpSettings", enabled: false, url: "http://127.0.0.1:3737", entry: "" });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.settings.entry, "");
+  assert.equal("tubenest:mcp-entry:v1" in harness.store, false, "空路径会被清除");
+});

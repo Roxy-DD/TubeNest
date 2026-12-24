@@ -321,6 +321,16 @@ try {
   assert((await evaluate("document.querySelector('.tn-ai-mode.is-active')?.dataset.mode")) === "mcp", "MCP 标签高亮并显示桥接配置");
   const mcpConfigText = await evaluate("document.querySelector('#mcp-config-code')?.textContent || ''");
   assert(mcpConfigText.includes('"mcpServers"') && mcpConfigText.includes('"tubenest"') && mcpConfigText.includes("mcp-server") && mcpConfigText.includes("server.mjs"), "MCP 标签提供可直接复制的配置代码");
+  assert(!mcpConfigText.includes("D:\\\\work") && !mcpConfigText.includes("youtuberlister"), "MCP 默认配置不包含任何本机硬编码路径");
+  const customMcpEntry = "C:\\Tools\\TubeNest\\mcp-server\\server.mjs";
+  const savedEntry = await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:false, url:'http://127.0.0.1:3737', entry:${JSON.stringify(customMcpEntry)}})`);
+  assert(savedEntry.ok && savedEntry.settings.entry === customMcpEntry, "MCP 服务路径可保存到扩展设置");
+  await evaluate("document.querySelector('[data-action=\"refresh-mcp\"]').click()");
+  await waitFor(
+    `(() => { try { return JSON.parse(document.querySelector('#mcp-config-code').textContent).mcpServers.tubenest.args[0] === ${JSON.stringify(customMcpEntry)}; } catch { return false; } })()`,
+    "MCP 配置代码使用用户填写的通用服务路径",
+  );
+  assert((await evaluate("document.querySelector('#mcp-entry')?.value")) === customMcpEntry, "MCP 设置表单回显已保存的服务路径");
   await evaluate("document.querySelector('[data-action=\"close-modal\"]').click()");
 
   const enabledMcp = await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:true, url:'http://127.0.0.1:${mcpPort}'})`);

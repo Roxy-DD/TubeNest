@@ -4,6 +4,8 @@ node_modules/
 # Local secrets and exported backups
 .env
 .env.*
+*.pem
+*.crx
 tubenest-backup-*.json
 tubenest-storage-dump.json
 .tubenest-*/

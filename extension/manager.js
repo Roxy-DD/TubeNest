@@ -6,8 +6,9 @@
   const Core = globalThis.TubeNestCore;
   const STATE_KEY = "tubenest:state:v1";
   const THEME_KEY = "tubenest-theme";
-  const MCP_SERVER_ENTRY = "D:\\work\\code\\tubenest\\mcp-server\\server.mjs";
+  const DEFAULT_MCP_ENTRY = "<TubeNest 目录>/mcp-server/server.mjs";
   const MCP_NODE_COMMAND = "node";
+  let mcpEntry = DEFAULT_MCP_ENTRY;
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICON_PATHS = {
@@ -78,13 +79,13 @@
     });
   }
 
-  function mcpConfigText() {
+  function mcpConfigText(entry = mcpEntry) {
     return JSON.stringify(
       {
         mcpServers: {
           tubenest: {
             command: MCP_NODE_COMMAND,
-            args: [MCP_SERVER_ENTRY],
+            args: [entry || DEFAULT_MCP_ENTRY],
           },
         },
       },
@@ -722,7 +723,8 @@
               : `<div class="tn-mcp-status">${icon("info", 16)}<span>未连接。先在终端运行 <code>node mcp-server/server.mjs</code>，再启用并保存本地桥接。</span></div>`;
             body = `${status}
               <label class="tn-check-row"><input id="mcp-enabled" type="checkbox" ${mcpSettings.enabled ? "checked" : ""}/><span>启用本地 MCP 桥接</span></label>
-              <label class="tn-field"><span>桥接地址</span><input id="mcp-url" type="text" value="${esc(mcpSettings.url)}" placeholder="http://127.0.0.1:3737" spellcheck="false" /></label>
+        <label class="tn-field"><span>桥接地址</span><input id="mcp-url" type="text" value="${esc(mcpSettings.url)}" placeholder="http://127.0.0.1:3737" spellcheck="false" /></label>
+        <label class="tn-field"><span>MCP 服务路径（server.mjs）</span><input id="mcp-entry" type="text" value="${esc(mcpSettings.entry || "")}" placeholder="${esc(DEFAULT_MCP_ENTRY)}" spellcheck="false" /></label>
               <div class="tn-ai-actions">
                 <button type="button" class="ghost-button" data-action="refresh-mcp">刷新状态</button>
                 <button type="button" class="yt-filled-button" data-action="save-mcp">保存并连接</button>
@@ -735,7 +737,7 @@
             body += `<div class="tn-mcp-config">
                 <div class="tn-mcp-config-head"><strong>MCP 配置代码</strong><button type="button" class="tn-copy-btn" data-action="copy-mcp-config">复制配置</button></div>
                 <pre><code id="mcp-config-code">${esc(mcpConfigText())}</code></pre>
-                <p class="tn-plan-note">把这段 JSON 放到 IDE 的 MCP 配置中。若 IDE 找不到 <code>node</code>，把 <code>command</code> 改成 Node 可执行文件的绝对路径。</p>
+                <p class="tn-plan-note">把这段 JSON 放到 IDE 的 MCP 配置中。上面的「MCP 服务路径」填写本机 <code>mcp-server/server.mjs</code> 的绝对路径，保存后会自动写入配置代码；若 IDE 找不到 <code>node</code>，把 <code>command</code> 改成 Node 可执行文件的绝对路径。</p>
               </div>`;
           }
           html = modalShell(
@@ -827,7 +829,10 @@
     if (!ui.modal || ui.modal.type !== "ai") return;
     if (res.ok) ui.modal.settings = res.settings;
     else ui.modal.error = res.error || "无法读取设置";
-    if (mcpRes.ok) ui.modal.mcpSettings = mcpRes.settings;
+    if (mcpRes.ok) {
+      ui.modal.mcpSettings = mcpRes.settings;
+      mcpEntry = mcpRes.settings.entry || DEFAULT_MCP_ENTRY;
+    }
     if (!preferredMode) {
       ui.modal.mode = ui.modal.settings?.hasKey ? "api" : ui.modal.mcpSettings?.connected || ui.modal.mcpSettings?.enabled ? "mcp" : "api";
     }
@@ -842,6 +847,7 @@
     if (ui.modal !== modal) return;
     if (res.ok) {
       modal.mcpSettings = res.settings;
+      mcpEntry = res.settings.entry || DEFAULT_MCP_ENTRY;
       if (showSaved) {
         modal.error = null;
         modal.notice = "MCP 设置已保存";
@@ -1004,6 +1010,7 @@
       if (!ui.modal || ui.modal.type !== "ai" || ui.modal.mode !== "mcp") return;
       const enabled = Boolean(document.getElementById("mcp-enabled")?.checked);
       const url = document.getElementById("mcp-url")?.value.trim() || "http://127.0.0.1:3737";
+      const entry = document.getElementById("mcp-entry")?.value.trim() || "";
       if (enabled) {
         const pattern = originPattern(url);
         if (!pattern) {
@@ -1027,7 +1034,7 @@
           return;
         }
       }
-      const res = await send({ type: "saveMcpSettings", enabled, url });
+      const res = await send({ type: "saveMcpSettings", enabled, url, entry });
       if (!ui.modal || ui.modal.type !== "ai" || ui.modal.mode !== "mcp") return;
       if (!res.ok) {
         ui.modal.error = res.error || "保存失败";
@@ -1036,6 +1043,7 @@
         return;
       }
       ui.modal.mcpSettings = res.settings;
+      mcpEntry = res.settings.entry || DEFAULT_MCP_ENTRY;
       ui.modal.error = null;
       ui.modal.notice = "MCP 设置已保存";
       renderModal();
@@ -1045,6 +1053,7 @@
         const latest = await send({ type: "getMcpSettings" });
         if (latest.ok && ui.modal && ui.modal.type === "ai" && ui.modal.mode === "mcp") {
           ui.modal.mcpSettings = latest.settings;
+          mcpEntry = latest.settings.entry || DEFAULT_MCP_ENTRY;
           renderModal();
         }
       }, 1800);
