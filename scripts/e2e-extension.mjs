@@ -135,6 +135,14 @@ try {
   console.log(`扩展已加载：${extensionId}`);
   await waitFor("document.querySelector('.mgr-page-head h1')?.textContent === '全部频道'", "整理中心首屏");
   assert((await evaluate("document.querySelector('.mgr-brand-name')?.textContent")) === "TubeNest", "整理中心以扩展页面加载");
+  const supportInfo = await evaluate(`(() => {
+    const link = document.querySelector('.mgr-support-btn');
+    const close = document.querySelector('.mgr-support-close');
+    return link && close ? { href: link.getAttribute('href'), target: link.getAttribute('target'), rel: link.getAttribute('rel'), text: link.textContent.trim(), closeLabel: close.getAttribute('aria-label') } : null;
+  })()`);
+  assert(supportInfo && supportInfo.href === "https://ifdian.net/a/Roxy-DD", "整理中心显示支持作者按钮并链接到爱发电主页");
+  assert(supportInfo.target === "_blank" && /noopener/.test(supportInfo.rel || ""), "支持作者按钮在新标签页安全打开");
+  assert(Boolean(supportInfo.closeLabel), "支持作者按钮带有独立的关闭按钮");
   assert((await evaluate("document.querySelectorAll('.mgr-tree .folder-row').length")) >= 5, "默认嵌套文件夹渲染成功");
   assert((await evaluate("document.querySelectorAll('.channel-row').length")) === 0, "初始频道库为空");
 
@@ -389,6 +397,15 @@ try {
   })()`);
   await waitFor("document.querySelectorAll('.channel-row').length === 1", "防抖搜索过滤出单个频道", 5000);
   assert((await evaluate("document.querySelector('.channel-row .channel-name')?.textContent")) === "性能测试频道 299", "搜索结果正确");
+
+  console.log("\n[7] 支持作者按钮可关闭且状态持久化");
+  await evaluate("document.querySelector('[data-action=\"dismiss-support\"]').click()");
+  await sleep(200);
+  assert((await evaluate("Boolean(document.querySelector('.mgr-support-wrap'))")) === false, "点击关闭后隐藏支持作者按钮");
+  await navigate(`chrome-extension://${extensionId}/manager.html`);
+  await waitFor("Boolean(document.querySelector('.mgr-page-head h1'))", "重新打开整理中心");
+  await sleep(300);
+  assert((await evaluate("Boolean(document.querySelector('.mgr-support-wrap'))")) === false, "重新打开整理中心后仍保持关闭状态");
 
   assert(exceptions.length === 0, `无未捕获页面异常${exceptions.length ? `：${exceptions.join(" | ")}` : ""}`);
   console.log(`\nE2E 通过：${extensionId}`);

@@ -6,6 +6,8 @@
   const Core = globalThis.TubeNestCore;
   const STATE_KEY = "tubenest:state:v1";
   const THEME_KEY = "tubenest-theme";
+  const SUPPORT_URL = "https://ifdian.net/a/Roxy-DD";
+  const SUPPORT_HIDDEN_KEY = "tubenest-support-hidden";
   const DEFAULT_MCP_ENTRY = "<TubeNest 目录>/mcp-server/server.mjs";
   const MCP_NODE_COMMAND = "node";
   let mcpEntry = DEFAULT_MCP_ENTRY;
@@ -31,6 +33,7 @@
     x: ["M6 6l12 12M18 6 6 18"],
     check: ["m5 12 4 4L19 6"],
     info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z", "M12 11v6", "M12 7.5v.01"],
+    heart: ["M12 20.3 4.9 13.2a4.8 4.8 0 0 1 0-6.8 4.8 4.8 0 0 1 6.8 0l.3.3.3-.3a4.8 4.8 0 0 1 6.8 0 4.8 4.8 0 0 1 0 6.8Z"],
     sun: ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"],
     moon: ["M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5Z"],
     undo: ["M9 7 4 12l5 5", "M4 12h10a6 6 0 0 1 6 6v1"],
@@ -126,6 +129,10 @@
   };
   let toastTimer = null;
   let searchTimer = null;
+  let supportHidden = false;
+  try {
+    supportHidden = localStorage.getItem(SUPPORT_HIDDEN_KEY) === "1";
+  } catch {}
   const collator = new Intl.Collator("zh-CN");
   const haystackCache = new WeakMap();
   let lastRenderedIdsKey = null;
@@ -229,6 +236,14 @@
           <input id="channel-search" type="search" placeholder="搜索频道" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="搜索频道" />
         </label>
         <div class="mgr-topbar-actions">
+          ${
+            supportHidden
+              ? ""
+              : `<span class="mgr-support-wrap">
+            <a class="mgr-support-btn" href="${SUPPORT_URL}" target="_blank" rel="noopener noreferrer" title="在爱发电支持 TubeNest 作者">${icon("heart", 17)}<span>支持作者</span></a>
+            <button type="button" class="mgr-support-close" data-action="dismiss-support" title="不再显示支持作者按钮" aria-label="关闭支持作者按钮">${icon("x", 13)}</button>
+          </span>`
+          }
           <button type="button" class="mgr-text-btn" data-action="toggle-theme" title="切换明暗主题" aria-label="切换明暗主题">${icon(themeIcon, 18)}</button>
           <button type="button" class="mgr-text-btn" data-action="open-mcp">${icon("mcp", 18)}<span>MCP</span></button>
           <button type="button" class="mgr-text-btn" data-action="import">${icon("upload", 18)}<span>导入</span></button>
@@ -941,6 +956,15 @@
     if (!actionEl) return;
     const action = actionEl.dataset.action;
 
+    if (action === "dismiss-support") {
+      supportHidden = true;
+      try {
+        localStorage.setItem(SUPPORT_HIDDEN_KEY, "1");
+      } catch {}
+      const wrap = actionEl.closest(".mgr-support-wrap");
+      if (wrap) wrap.remove();
+      return;
+    }
     if (action === "close-modal") {
       ui.modal = null;
       renderModal();

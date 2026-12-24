@@ -301,6 +301,12 @@ npm run test:all
 - 未实现官方 YouTube Data API / OAuth、拖拽排序和多账号隔离。MCP 模式需要支持 MCP 的 AI IDE 与本机 Node；扩展本身不内置模型，也不代管外部 IDE 的登录或 API Key。
 - 浏览器 E2E 会访问真实 `youtube.com`，CI 中可能受网络或 YouTube 页面调整影响；若仅需快速验证核心逻辑，可先运行 `npm test`。
 
+## 支持作者
+
+TubeNest 是免费开源项目，如果它帮到了你，欢迎通过 [爱发电](https://ifdian.net/a/Roxy-DD) 自愿赞助作者。赞助仅用于支持项目的持续维护与更新，不附带付费功能或专属权益。
+
+整理中心顶栏提供了「支持作者」入口，点击会在新标签页打开爱发电主页；按钮右侧的「×」可永久关闭该入口，关闭状态只保存在当前浏览器本地，不会上传或同步。
+
 ## 贡献与反馈
 
 欢迎提交 Issue 或 Pull Request：

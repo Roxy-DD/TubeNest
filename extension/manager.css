@@ -989,6 +989,58 @@ p {
   gap: 4px;
 }
 
+.mgr-support-wrap {
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+  border-radius: 18px;
+  background: #fff0f3;
+  color: #c2185b;
+  white-space: nowrap;
+}
+
+html[data-theme="dark"] .mgr-support-wrap {
+  background: rgba(255, 64, 129, 0.16);
+  color: #ff9bb5;
+}
+
+.mgr-support-btn {
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 11px;
+  border-radius: 18px 0 0 18px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+
+.mgr-support-btn:hover {
+  background: rgba(255, 64, 129, 0.12);
+}
+
+.mgr-support-close {
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  color: inherit;
+  opacity: 0.7;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.mgr-support-close:hover,
+.mgr-support-close:focus-visible {
+  background: rgba(128, 128, 128, 0.18);
+  opacity: 1;
+}
+
 .mgr-text-btn {
   height: 36px;
   display: inline-flex;
@@ -1938,6 +1990,12 @@ p {
     width: 36px;
     justify-content: center;
     padding: 0;
+  }
+  .mgr-support-btn span {
+    display: none;
+  }
+  .mgr-support-btn {
+    padding: 0 4px 0 9px;
   }
   .mgr-topbar {
     gap: 8px;
