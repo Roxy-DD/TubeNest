@@ -1,6 +1,7 @@
 # TubeNest · YouTube 订阅文件夹
 
 [![CI](https://github.com/Roxy-DD/TubeNest/actions/workflows/ci.yml/badge.svg)](https://github.com/Roxy-DD/TubeNest/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Roxy-DD/TubeNest)](https://github.com/Roxy-DD/TubeNest/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)](extension/manifest.json)
 
@@ -55,7 +56,7 @@ cd TubeNest
 3. 点击「加载未打包的扩展程序」/「加载解压的扩展」，选择本仓库的 [`extension`](extension) 目录。
 4. 扩展图标或 `chrome://extensions` 详情页都可以打开整理中心。
 
-也可以直接使用打包好的 [`dist/tubenest-v1.0.0.zip`](dist/tubenest-v1.0.0.zip)：解压后加载其中的目录。MCP 服务是独立的 Node 文件，不在扩展 zip 内，见下文。
+也可以直接下载打包好的扩展：进入 [GitHub Releases](https://github.com/Roxy-DD/TubeNest/releases/latest) 下载最新版本的 `tubenest-v<版本>.zip`，解压后加载其中的目录。仓库源码不存放预打包 zip，所有发布包都由 GitHub Actions 在各版本测试通过后自动构建并附加到 Release。MCP 服务是独立的 Node 文件，不在扩展 zip 内，见下文。
 
 ### 首次使用
 
@@ -205,8 +206,7 @@ MCP 工具：
 | [`tests/`](tests) | 共享逻辑、background AI 流程与 MCP 协议/桥接单元测试 |
 | [`previews/`](previews) | 真实扩展界面与图标预览截图 |
 | [`demo/`](demo) | 早期静态交互原型，仍可通过本地 HTTP 服务预览 |
-| [`dist/`](dist) | 打包好的扩展 zip |
-| [`.github/workflows/`](.github/workflows) | GitHub Actions：CI 测试、扩展打包与标签发布 |
+| [`.github/workflows/`](.github/workflows) | GitHub Actions：单元测试、浏览器 E2E、自动打包并按版本发布 Release |
 | [`LICENSE`](LICENSE) | GNU Affero General Public License v3.0 |
 
 ## 测试与持续集成
@@ -233,8 +233,14 @@ npm run test:all
 
 ### GitHub Actions
 
-- **CI**（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：在 push 到 `main`、Pull Request 和手动触发时运行。单元测试在 Ubuntu 与 Windows 上执行；浏览器 E2E 在 Ubuntu 上使用 Chrome for Testing 执行；通过测试后还会构建 `dist/tubenest-v*.zip` 并作为 workflow artifact 上传。
-- **Release**（[`.github/workflows/release.yml`](.github/workflows/release.yml)）：推送 `v*` 标签时重新运行单元测试、打包扩展，并创建附带 zip 的 GitHub Release。
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml)（**CI & Release**）在 push 到 `main`、Pull Request 和手动触发时运行，分为四个阶段：
+
+1. **Unit**：在 Ubuntu 与 Windows 上使用 Node 22 运行单元测试；
+2. **Browser E2E**：在 Ubuntu 上使用 Chrome for Testing 打开真实 `youtube.com` 运行扩展 E2E；
+3. **Package**：全部测试通过后，从 `extension/` 构建 `tubenest-v<version>.zip`，作为 workflow artifact `tubenest-extension` 上传（构建产物只存在于 Actions 运行记录中，不提交进仓库）；
+4. **Publish GitHub Release**：仅对 `main` 的 push 执行。读取 `package.json` 的 `version`，若同名标签 `v<version>` 尚未发布，就自动创建标签与 GitHub Release，并把 zip 附加为 Release 资产，用户可直接在 [Releases](https://github.com/Roxy-DD/TubeNest/releases) 页面下载，无需登录 GitHub。
+
+**如何发新版本**：修改 `package.json` 中的 `version`（例如 `1.0.0` → `1.0.1`）并 push 到 `main`。Action 会自动打标签 `v1.0.1`、生成更新说明并发布新 Release；如果版本号未变而 Release 已存在，发布步骤会给出提示并跳过，不会覆盖已发布的版本。也可以在 Actions 页面手动点击「Run workflow」重新运行整条流水线。
 
 ## 已验证与已知边界
 

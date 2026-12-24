@@ -8,6 +8,9 @@ tubenest-backup-*.json
 tubenest-storage-dump.json
 .tubenest-*/
 
+# Build output: release zips are built and attached by GitHub Actions
+dist/
+
 # Logs and temporary files
 *.log
 *.tmp

@@ -1,4 +1,4 @@
-name: CI
+name: CI & Release
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit:
@@ -62,7 +62,7 @@ jobs:
   package:
     name: Package extension
     runs-on: ubuntu-latest
-    needs: [unit]
+    needs: [unit, e2e]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -85,3 +85,39 @@ jobs:
           path: dist/tubenest-v*.zip
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: [unit, e2e, package]
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Download packaged extension
+        uses: actions/download-artifact@v8
+        with:
+          name: tubenest-extension
+          path: dist
+      - name: Publish release from package version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}"
+          ls -l dist
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::Release ${tag} already exists; skipping publish. Bump package.json version to publish a new release."
+            exit 0
+          fi
+          gh release create "$tag" dist/tubenest-v*.zip \
+            --target "$GITHUB_SHA" \
+            --title "TubeNest v${version}" \
+            --generate-notes
+          gh release view "$tag" --json url,assets --jq '{url, assets: [.assets[].name]}'
