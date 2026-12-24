@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test("MCP stdio 协议与本地桥接：读取候选、提交方案并同步到扩展状态", async () => {
   const port = 9700 + Math.floor(Math.random() * 150);
   const child = spawn(process.execPath, [path.join(root, "mcp-server", "server.mjs")], {
-    env: { ...process.env, TUBENEST_MCP_PORT: String(port) },
+    env: { ...process.env, TUBENEST_MCP_PORT: String(port), TUBENEST_MCP_POLL_TIMEOUT_MS: "600" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const stderr = [];
@@ -52,19 +52,32 @@ test("MCP stdio 协议与本地桥接：读取候选、提交方案并同步到�
   let abortController = null;
   let polling = true;
   let loopPromise = null;
+  let syncCount = 0;
+  let statePayloadCount = 0;
 
   async function extensionLoop() {
     while (polling) {
       const controller = new AbortController();
       abortController = controller;
       try {
+        syncCount += 1;
+        const needState = syncCount === 1 || state.updatedAt !== lastSentUpdatedAt;
+        const body = { results: extensionResults.splice(0) };
+        if (needState) {
+          body.state = state;
+          body.revision = syncCount;
+          lastSentUpdatedAt = state.updatedAt;
+          statePayloadCount += 1;
+        }
         const res = await fetch(`http://127.0.0.1:${port}/bridge/sync`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ state, results: extensionResults.splice(0) }),
+          body: JSON.stringify(body),
           signal: controller.signal,
         });
         const data = await res.json();
+        if (data?.needState) lastSentUpdatedAt = null;
+        if (data?.syncedRevision !== undefined) lastAckedRevision = data.syncedRevision;
         for (const command of data.commands || []) {
           if (command.type === "applyPlan") {
             const applied = Core.applyPlan(state, command.payload.plan);
@@ -82,6 +95,8 @@ test("MCP stdio 协议与本地桥接：读取候选、提交方案并同步到�
     }
   }
   const extensionResults = [];
+  let lastSentUpdatedAt = null;
+  let lastAckedRevision = 0;
 
   try {
     let ready = false;
@@ -146,6 +161,10 @@ test("MCP stdio 协议与本地桥接：读取候选、提交方案并同步到�
 
     const status1 = await rpc("tools/call", { name: "tubenest_bridge_status", arguments: {} });
     assert.equal(JSON.parse(status1.content[0].text).connected, true);
+    for (let i = 0; i < 220 && syncCount < 3; i++) await sleep(100);
+    assert.ok(syncCount >= 3, `MCP 长轮询至少进行了 3 次心跳（实际 ${syncCount}）`);
+    assert.ok(statePayloadCount < syncCount, `增量同步避免每次心跳上传完整状态（${statePayloadCount}/${syncCount}）`);
+    assert.ok(lastAckedRevision >= 1, "服务端确认已同步状态版本");
 
     polling = false;
     abortController?.abort();

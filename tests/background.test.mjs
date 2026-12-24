@@ -14,16 +14,19 @@ function createHarness(fetchImpl) {
   const tabCalls = [];
   const tabs = new Map();
   let nextTabId = 1;
+  const stats = { stateGets: 0, stateSets: 0 };
   const chrome = {
     storage: {
       local: {
         async get(keys) {
           const list = Array.isArray(keys) ? keys : [keys];
+          if (list.includes("tubenest:state:v1")) stats.stateGets += 1;
           const out = {};
           for (const key of list) if (key in store) out[key] = structuredClone(store[key]);
           return out;
         },
         async set(values) {
+          if ("tubenest:state:v1" in values) stats.stateSets += 1;
           Object.assign(store, structuredClone(values));
         },
         async remove(keys) {
@@ -92,7 +95,7 @@ function createHarness(fetchImpl) {
         resolve(response);
       });
     });
-  return { send, store, calls, tabCalls };
+  return { send, store, calls, tabCalls, stats };
 }
 
 test("后台消息：同步频道、AI 设置、模型请求、应用方案与撤销", async () => {
@@ -220,4 +223,21 @@ test("openManager 复用并刷新已打开的整理中心页面", async () => {
   assert.equal(harness.tabCalls.filter((call) => call.op === "create").length, 1, "已有整理中心时不再新建标签页");
   assert.equal(harness.tabCalls.filter((call) => call.op === "reload").length, 1, "重新点击时刷新已有整理中心");
   assert.equal(harness.tabCalls.filter((call) => call.op === "update").length, 1, "已有整理中心被激活");
+});
+
+test("后台内存状态缓存：重复读取不重复访问存储，无变化同步不写盘", async () => {
+  const harness = createHarness(async () => ({ ok: true, json: async () => ({}), text: async () => "{}" }));
+  await harness.send({ type: "getState" });
+  await harness.send({ type: "getState" });
+  await harness.send({ type: "getState" });
+  assert.equal(harness.stats.stateGets, 1, "同一 Service Worker 生命周期内仅从存储加载一次状态");
+  assert.equal(harness.stats.stateSets, 1, "仅首次初始化时写入默认状态");
+
+  const seed = [{ name: "Andreas Spiess", href: "/@AndreasSpiess" }];
+  await harness.send({ type: "syncChannels", channels: seed });
+  assert.equal(harness.stats.stateSets, 2, "首次同步写入状态");
+  await harness.send({ type: "syncChannels", channels: seed });
+  assert.equal(harness.stats.stateSets, 2, "无变化同步跳过写盘");
+  await harness.send({ type: "getState" });
+  assert.equal(harness.stats.stateGets, 1, "写入后仍复用内存缓存");
 });

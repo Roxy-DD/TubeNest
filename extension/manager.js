@@ -130,8 +130,8 @@
   let lastRenderedIdsKey = null;
   let lastRenderedRefs = [];
   const VIRTUAL_THRESHOLD = 240;
-  const VIRTUAL_BUCKET = 60;
-  const VIRTUAL_OVERSCAN = 24;
+  const VIRTUAL_BUCKET = 40;
+  const VIRTUAL_OVERSCAN = 12;
   const virtualView = { active: false, list: [], start: -1, end: -1, rowHeight: 0, scrollerBound: false };
 
   function currentTheme() {
@@ -446,7 +446,7 @@
     );
   }
 
-  function updateVirtualWindow() {
+  function updateVirtualWindow(contentDirty = false) {
     if (!virtualView.active) return;
     const scroller = document.getElementById("mgr-content");
     const container = document.getElementById("channel-list");
@@ -455,7 +455,23 @@
     const rh = virtualView.rowHeight || 65;
     const listTop = container.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     const slice = computeWindowSlice(list, scroller.scrollTop, listTop, scroller.clientHeight || 600, rh);
-    if (slice.start === virtualView.start && slice.end === virtualView.end && container.dataset.vslice === `${slice.start}:${slice.end}`) return;
+    const sameSlice =
+      slice.start === virtualView.start && slice.end === virtualView.end && container.dataset.vslice === `${slice.start}:${slice.end}`;
+    if (sameSlice && !contentDirty) return;
+    if (sameSlice && contentDirty) {
+      // Update only rows whose channel objects changed, leaving DOM nodes and scroll intact.
+      const children = container.children;
+      let dirty = false;
+      for (let i = slice.start; i < slice.end; i++) {
+        const child = children[1 + (i - slice.start)];
+        if (child && child.dataset?.rowId === list[i].id && lastRenderedRefs[i] !== list[i]) {
+          child.outerHTML = renderChannelRow(list[i]);
+          dirty = true;
+        }
+      }
+      if (dirty) lastRenderedRefs = list.slice();
+      return;
+    }
     const sliceHtml =
       `<div class="tn-vspacer" style="height:${Math.round(slice.start * rh)}px" aria-hidden="true"></div>` +
       list.slice(slice.start, slice.end).map(renderChannelRow).join("") +
@@ -496,7 +512,8 @@
         updateVirtualWindow();
       } else {
         virtualView.list = list;
-        updateVirtualWindow();
+        const dirty = list.some((c, i) => c !== lastRenderedRefs[i]);
+        updateVirtualWindow(dirty);
       }
       return;
     }

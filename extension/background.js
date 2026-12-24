@@ -17,6 +17,10 @@ let mcpLoopRunning = false;
 let mcpAbortController = null;
 let lastMcpSyncAt = 0;
 let mcpResultsQueue = [];
+let stateCache = null;
+let stateRevision = 1;
+let mcpSyncedRevision = 0;
+let mcpNeedsFullSync = true;
 
 let queue = Promise.resolve();
 
@@ -27,21 +31,30 @@ function serial(task) {
 }
 
 async function loadState() {
+  if (stateCache) return stateCache;
   const data = await chrome.storage.local.get(STATE_KEY);
-  if (data[STATE_KEY]) return Core.normalizeState(data[STATE_KEY]);
+  if (data[STATE_KEY]) {
+    stateCache = Core.normalizeState(data[STATE_KEY]);
+    return stateCache;
+  }
   const initial = Core.createInitialState();
   await chrome.storage.local.set({ [STATE_KEY]: initial });
+  stateCache = initial;
   return initial;
 }
 
+async function persistState(next) {
+  stateCache = next;
+  stateRevision += 1;
+  await chrome.storage.local.set({ [STATE_KEY]: next });
+}
+
 async function saveState(next, options = {}) {
-  if (options.undo) {
-    const current = await loadState();
-    await chrome.storage.local.set({ [UNDO_KEY]: { state: Core.clone(current), savedAt: Date.now() } });
+  if (options.undo && stateCache) {
+    await chrome.storage.local.set({ [UNDO_KEY]: { state: stateCache, savedAt: Date.now() } });
   }
-  const normalized = Core.normalizeState(next);
-  await chrome.storage.local.set({ [STATE_KEY]: normalized });
-  return normalized;
+  await persistState(next);
+  return next;
 }
 
 function mutate(fn, options = {}) {
@@ -49,8 +62,26 @@ function mutate(fn, options = {}) {
     const state = await loadState();
     const result = fn(state);
     if (!result || !result.ok) return result || { ok: false, error: "操作失败" };
-    if (result.state) result.state = await saveState(result.state, options);
+    if (result.state && result.state !== state) result.state = await saveState(result.state, options);
     return result;
+  });
+}
+
+if (chrome.storage?.onChanged?.addListener) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" || !changes[STATE_KEY]) return;
+    const incoming = changes[STATE_KEY].newValue;
+    if (!incoming) {
+      stateCache = null;
+      stateRevision += 1;
+      mcpNeedsFullSync = true;
+      return;
+    }
+    // Ignore echoes of our own writes; invalidate on external writes.
+    if (stateCache && incoming.updatedAt === stateCache.updatedAt) return;
+    stateCache = Core.normalizeState(incoming);
+    stateRevision += 1;
+    mcpNeedsFullSync = true;
   });
 }
 
@@ -101,6 +132,8 @@ async function saveMcpSettings(payload = {}) {
   if (previous.url !== url) {
     mcpAbortController?.abort();
     lastMcpSyncAt = 0;
+    mcpSyncedRevision = 0;
+    mcpNeedsFullSync = true;
   }
   if (enabled) {
     try {
@@ -141,20 +174,29 @@ async function startMcpBridge() {
     }
     let timer = null;
     try {
-      const state = await serial(loadState);
+      const state = await loadState();
       const results = mcpResultsQueue.splice(0);
+      const shouldSendState = mcpNeedsFullSync || mcpSyncedRevision !== stateRevision;
+      const sentRevision = stateRevision;
+      const body = { results };
+      if (shouldSendState) {
+        body.state = state;
+        body.revision = sentRevision;
+      }
       const controller = new AbortController();
       mcpAbortController = controller;
       timer = setTimeout(() => controller.abort(), 25000);
       const res = await fetch(`${settings.url}/bridge/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state, results }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
       if (!res.ok) {
         clearTimeout(timer);
         mcpAbortController = null;
+        mcpNeedsFullSync = true;
+        mcpResultsQueue = [...results, ...mcpResultsQueue];
         await new Promise((resolve) => setTimeout(resolve, 1500));
         continue;
       }
@@ -163,6 +205,11 @@ async function startMcpBridge() {
       const data = await res.json();
       clearTimeout(timer);
       mcpAbortController = null;
+      if (shouldSendState) {
+        mcpSyncedRevision = sentRevision;
+        mcpNeedsFullSync = false;
+      }
+      if (data?.needState) mcpNeedsFullSync = true;
       if (Array.isArray(data.commands)) {
         for (const command of data.commands) {
           const result = await executeMcpCommand(command);
@@ -172,6 +219,7 @@ async function startMcpBridge() {
     } catch {
       if (timer) clearTimeout(timer);
       mcpAbortController = null;
+      mcpNeedsFullSync = true;
       if (!mcpLoopRunning) break;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
@@ -369,7 +417,7 @@ async function handleMessage(message) {
       return serial(async () => {
         const state = await loadState();
         const result = Core.syncChannels(state, message.channels);
-        if (result.added || result.updated) await saveState(result.state);
+        if ((result.added || result.updated) && result.state !== state) await saveState(result.state);
         return { ok: true, state: result.state, added: result.added, updated: result.updated };
       });
     }
@@ -399,8 +447,8 @@ async function handleMessage(message) {
         const data = await chrome.storage.local.get(UNDO_KEY);
         if (!data[UNDO_KEY]?.state) return { ok: false, error: "没有可撤销的操作" };
         const restored = Core.normalizeState(data[UNDO_KEY].state);
-        await chrome.storage.local.set({ [STATE_KEY]: restored });
         await chrome.storage.local.remove(UNDO_KEY);
+        await persistState(restored);
         return { ok: true, state: restored };
       });
     }

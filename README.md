@@ -32,6 +32,7 @@ TubeNest 是一个**本地优先**的 Chrome Manifest V3 扩展，把 YouTube �
 - **撤销**：应用 AI 方案、删除文件夹、导入备份后，可在提示条中撤销上一次操作。
 - **本地优先与隐私**：订阅、文件夹和设置保存在 `chrome.storage.local`。API Key 仅由 background service worker 读取，整理中心和内容脚本都不会收到已保存的 Key。
 - **YouTube 风格界面**：沿用 YouTube 的 Roboto/系统字体、白底与 `#0f0f0f` 深色主题、圆形头像、胶囊按钮和蓝色交互按钮。
+- **性能优化**：侧边栏使用 DOM 变更观察与局部节点复用，不再每 2 秒全量扫描；整理中心按操作局部更新、搜索防抖，并在大列表时自动窗口化渲染；Service Worker 缓存状态、MCP 桥接仅在状态变化时上传完整数据（详见[性能基准](#性能基准)）。
 
 ## 快速开始
 
@@ -201,6 +202,7 @@ MCP 工具：
 | [`extension/manager.html`](extension/manager.html) / [`manager.js`](extension/manager.js) / [`manager.css`](extension/manager.css) | 整理中心、AI 双模式设置、MCP 桥接设置、导入导出预览 |
 | [`mcp-server/server.mjs`](mcp-server/server.mjs) | 零依赖 Node MCP stdio 服务与本机 HTTP 桥接 |
 | [`scripts/e2e-extension.mjs`](scripts/e2e-extension.mjs) | 加载未打包扩展的浏览器 E2E，覆盖真实 `youtube.com` 注入与 MCP 全链路 |
+| [`scripts/benchmark-performance.mjs`](scripts/benchmark-performance.mjs) | 共享逻辑热路径性能基准（174 / 1000 / 5000 频道） |
 | [`scripts/generate-icons.py`](scripts/generate-icons.py) | 用 Pillow + numpy 生成 16/48/128 图标与明暗背景预览 |
 | [`scripts/inspect-youtube.mjs`](scripts/inspect-youtube.mjs) | 开发诊断：在独立 Chrome 中检查真实 YouTube DOM 结构 |
 | [`tests/`](tests) | 共享逻辑、background AI 流程与 MCP 协议/桥接单元测试 |
@@ -241,6 +243,30 @@ npm run test:all
 4. **Publish GitHub Release**：仅对 `main` 的 push 执行。读取 `package.json` 的 `version`，若同名标签 `v<version>` 尚未发布，就自动创建标签与 GitHub Release，并把 zip 附加为 Release 资产，用户可直接在 [Releases](https://github.com/Roxy-DD/TubeNest/releases) 页面下载，无需登录 GitHub。
 
 **如何发新版本**：修改 `package.json` 中的 `version`（例如 `1.0.0` → `1.0.1`）并 push 到 `main`。Action 会自动打标签 `v1.0.1`、生成更新说明并发布新 Release；如果版本号未变而 Release 已存在，发布步骤会给出提示并跳过，不会覆盖已发布的版本。也可以在 Actions 页面手动点击「Run workflow」重新运行整条流水线。
+
+## 性能基准
+
+运行 `node scripts/benchmark-performance.mjs` 可复测不同订阅规模下共享逻辑的平均耗时（Node 22，单位 ms，数值越小越好）：
+
+| 规模 | 指标 | 优化前 | 优化后 | 提升 |
+| --- | --- | ---: | ---: | ---: |
+| 174 频道 | `normalizeState` | 1.353 ms | 0.214 ms | ~6.3× |
+| 174 频道 | `syncChannels`（无变化） | 0.913 ms | 0.293 ms | ~3.1× |
+| 174 频道 | `moveChannel`（单频道移动） | 0.858 ms | 0.004 ms | ~200× |
+| 174 频道 | `folderCount` × 全部文件夹 | 0.590 ms | 0.004 ms | ~140× |
+| 1000 频道 | `normalizeState` | 49.97 ms | 1.813 ms | ~27.6× |
+| 1000 频道 | `syncChannels`（无变化） | 5.327 ms | 1.256 ms | ~4.2× |
+| 5000 频道 | `normalizeState` | 1573.4 ms | 6.786 ms | ~232× |
+| 5000 频道 | `syncChannels`（无变化） | 25.72 ms | 6.957 ms | ~3.7× |
+| 5000 频道 | `moveChannel`（单频道移动） | 19.51 ms | 1.433 ms | ~13.6× |
+| 5000 频道 | `folderCount` × 全部文件夹 | 43.21 ms | 0.001 ms | >10000× |
+
+主要优化点：
+
+- **共享层**：文件夹索引、路径与计数预计算并缓存；`normalizeState` 去掉 O(N²) 的 `Object.keys().length`；单频道移动、锁定、重命名等改为浅拷贝并跳过无变化写盘。
+- **YouTube 侧边栏**：去掉 2 秒固定轮询，改为 `MutationObserver` + 页面可见性 + SPA 导航事件触发；复用频道行、文件夹节点和 SVG 模板，仅对变化的节点做局部更新；头像图片启用 `loading="lazy"` 与 `decoding="async"`。
+- **整理中心**：搜索输入 120ms 防抖，锁定/移动仅更新受影响行，主题切换仅更新主题属性与按钮图标，侧边栏和内容区分离刷新；频道超过 240 个时自动切换窗口化渲染，只挂载可视窗口附近的 DOM 行。
+- **后台与 MCP**：Service Worker 内存缓存归一化状态，减少重复读取与整库深拷贝；MCP 桥接引入状态版本号，心跳仅在状态变化时上传完整状态，空心跳只刷新连接活跃时间。
 
 ## 已验证与已知边界
 

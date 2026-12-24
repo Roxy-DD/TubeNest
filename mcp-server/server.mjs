@@ -20,11 +20,12 @@ const require = createRequire(import.meta.url);
 const Core = require("../extension/shared.js");
 const PORT = Number(process.env.TUBENEST_MCP_PORT || 3737);
 const HOST = "127.0.0.1";
-const POLL_TIMEOUT_MS = 20000;
+const POLL_TIMEOUT_MS = Number(process.env.TUBENEST_MCP_POLL_TIMEOUT_MS || 20000);
 const COMMAND_TIMEOUT_MS = 20000;
 
 let lastState = null;
 let lastSyncAt = 0;
+let lastStateRevision = 0;
 const pendingCommands = [];
 const pollWaiters = new Set();
 const pendingResults = new Map();
@@ -43,16 +44,20 @@ function normalizeIncomingState(raw) {
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = "";
+    const chunks = [];
+    let size = 0;
     req.setEncoding("utf8");
     req.on("data", (chunk) => {
-      raw += chunk;
-      if (raw.length > 8 * 1024 * 1024) {
+      size += chunk.length;
+      if (size > 8 * 1024 * 1024) {
         reject(new Error("请求体过大"));
         req.destroy();
+        return;
       }
+      chunks.push(chunk);
     });
     req.on("end", () => {
+      const raw = chunks.join("");
       if (!raw) {
         resolve({});
         return;
@@ -132,6 +137,7 @@ const httpServer = http.createServer(async (req, res) => {
         lastSyncAt: lastSyncAt || null,
         pendingCommands: pendingCommands.length,
         pendingResults: pendingResults.size,
+        revision: lastStateRevision,
         port: PORT,
       });
       return;
@@ -142,13 +148,15 @@ const httpServer = http.createServer(async (req, res) => {
         const normalized = normalizeIncomingState(body.state);
         if (normalized) {
           lastState = normalized;
-          lastSyncAt = Date.now();
+          lastStateRevision = typeof body.revision === "number" ? body.revision : lastStateRevision + 1;
         }
       }
+      // 状态未变化时仅刷新连接活跃时间，不重新归一化状态。
+      if (lastState) lastSyncAt = Date.now();
       for (const result of Array.isArray(body.results) ? body.results : []) resolveResult(result);
       const immediate = drainCommands();
       if (immediate.length) {
-        sendJson(res, 200, { ok: true, commands: immediate });
+        sendJson(res, 200, { ok: true, commands: immediate, needState: !lastState, syncedRevision: lastStateRevision });
         return;
       }
       // 先发送响应头，让扩展立即知道桥接已连接；响应体在命令到达或超时后发送。
@@ -163,7 +171,7 @@ const httpServer = http.createServer(async (req, res) => {
         finished = true;
         clearTimeout(timer);
         pollWaiters.delete(waiter);
-        if (!res.writableEnded) res.end(JSON.stringify({ ok: true, commands }));
+        if (!res.writableEnded) res.end(JSON.stringify({ ok: true, commands, needState: !lastState, syncedRevision: lastStateRevision }));
       };
       const waiter = (commands) => finish(commands);
       const timer = setTimeout(() => finish([]), POLL_TIMEOUT_MS);
@@ -365,7 +373,7 @@ async function handleRpc(message) {
     sendRpcResponse(id, {
       protocolVersion: params?.protocolVersion || "2024-11-05",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "tubenest", version: "1.0.0" },
+        serverInfo: { name: "tubenest", version: "1.1.0" },
       instructions: "TubeNest 读取和管理 YouTube 订阅文件夹。先调用 tubenest_get_candidates 获取候选频道和已有文件夹，再用 IDE 的模型生成 tubenest/plan，最后调用 tubenest_submit_plan 提交。",
     });
     return;

@@ -358,6 +358,28 @@ try {
   assert(stateRes.state.channels["/@another_mystery"].folderId === stateRes.state.folders.find((f) => f.name === "MCP 收藏").id, "MCP 分类结果写入扩展存储");
   await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:false, url:'http://127.0.0.1:${mcpPort}'})`);
 
+  console.log("\n[6] 大列表窗口化渲染与搜索防抖");
+  const bulk = Array.from({ length: 300 }, (_, i) => ({
+    name: `性能测试频道 ${String(i).padStart(3, "0")}`,
+    href: `/@perf_${i}`,
+  }));
+  const bulkRes = await evaluate(`chrome.runtime.sendMessage({type:'syncChannels', channels:${JSON.stringify(bulk)}})`);
+  assert(bulkRes.ok && bulkRes.added === 300, "批量同步 300 个频道用于大列表验证");
+  await waitFor("document.getElementById('list-count')?.textContent.includes('305 个频道')", "整理中心更新大列表统计", 10000);
+  await sleep(300);
+  const virtualInfo = await evaluate(`(() => {
+    const list = document.getElementById('channel-list');
+    return { rows: list.querySelectorAll('.channel-row').length, spacers: list.querySelectorAll('.tn-vspacer').length, total: document.getElementById('list-count')?.textContent };
+  })()`);
+  assert(virtualInfo.rows > 0 && virtualInfo.rows < 150 && virtualInfo.spacers === 2, `大列表仅渲染可视窗口（${virtualInfo.rows}/305 行）`);
+  await evaluate(`(() => {
+    const input = document.getElementById('channel-search');
+    input.value = '性能测试频道 299';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor("document.querySelectorAll('.channel-row').length === 1", "防抖搜索过滤出单个频道", 5000);
+  assert((await evaluate("document.querySelector('.channel-row .channel-name')?.textContent")) === "性能测试频道 299", "搜索结果正确");
+
   assert(exceptions.length === 0, `无未捕获页面异常${exceptions.length ? `：${exceptions.join(" | ")}` : ""}`);
   console.log(`\nE2E 通过：${extensionId}`);
 } catch (error) {
