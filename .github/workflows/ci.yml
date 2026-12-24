@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run unit tests
+        run: npm test
+
+  e2e:
+    name: Browser E2E (Chrome for Testing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Set up Chrome for Testing
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-dependencies: true
+      - name: Run browser E2E
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: node scripts/e2e-extension.mjs
+      - name: Upload E2E screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-previews
+          path: previews/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  package:
+    name: Package extension
+    runs-on: ubuntu-latest
+    needs: [unit]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build extension zip
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p dist
+          rm -f dist/tubenest-v*.zip
+          (cd extension && zip -qr "../dist/tubenest-v${version}.zip" .)
+          unzip -l "dist/tubenest-v${version}.zip"
+          sha256sum "dist/tubenest-v${version}.zip"
+      - name: Upload extension package
+        uses: actions/upload-artifact@v7
+        with:
+          name: tubenest-extension
+          path: dist/tubenest-v*.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,223 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const extensionDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "extension");
+
+function createHarness(fetchImpl) {
+  const store = {};
+  const listeners = [];
+  const calls = [];
+  const tabCalls = [];
+  const tabs = new Map();
+  let nextTabId = 1;
+  const chrome = {
+    storage: {
+      local: {
+        async get(keys) {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const out = {};
+          for (const key of list) if (key in store) out[key] = structuredClone(store[key]);
+          return out;
+        },
+        async set(values) {
+          Object.assign(store, structuredClone(values));
+        },
+        async remove(keys) {
+          for (const key of Array.isArray(keys) ? keys : [keys]) delete store[key];
+        },
+      },
+      onChanged: { addListener() {} },
+    },
+    runtime: {
+      onMessage: { addListener(fn) { listeners.push(fn); } },
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+      getURL(file) { return `chrome-extension://test/${file}`; },
+      async getContexts() { return [...tabs.values()].map((tab) => ({ tabId: tab.id, documentUrl: tab.url })); },
+    },
+    action: { onClicked: { addListener() {} } },
+    tabs: {
+      async create({ url }) {
+        const tab = { id: nextTabId++, url, windowId: 1, active: true };
+        tabs.set(tab.id, tab);
+        tabCalls.push({ op: "create", url });
+        return tab;
+      },
+      async get(id) {
+        const tab = tabs.get(id);
+        if (!tab) throw new Error("no tab");
+        return tab;
+      },
+      async update(id, props) {
+        const tab = tabs.get(id);
+        if (!tab) throw new Error("no tab");
+        Object.assign(tab, props);
+        tabCalls.push({ op: "update", id, props });
+        return tab;
+      },
+      async reload(id) { tabCalls.push({ op: "reload", id }); },
+      async query() { return [...tabs.values()]; },
+    },
+    windows: { async update(id, props) { tabCalls.push({ op: "windowUpdate", id, props }); } },
+  };
+  const context = vm.createContext({
+    chrome,
+    console,
+    URL,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    structuredClone,
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      return fetchImpl(url, options);
+    },
+    importScripts: (...files) => {
+      for (const file of files) {
+        const code = fs.readFileSync(path.join(extensionDir, file), "utf8");
+        vm.runInContext(code, context, { filename: file });
+      }
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(extensionDir, "background.js"), "utf8"), context, { filename: "background.js" });
+  const send = (message) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`消息超时：${message.type}`)), 3000);
+      listeners[0](message, {}, (response) => {
+        clearTimeout(timer);
+        resolve(response);
+      });
+    });
+  return { send, store, calls, tabCalls };
+}
+
+test("后台消息：同步频道、AI 设置、模型请求、应用方案与撤销", async () => {
+  let modelPlan = {
+    format: "tubenest/plan",
+    version: 1,
+    newFolders: [],
+    assignments: [{ channelId: "/@mystery", folderId: "ai" }],
+  };
+  const harness = createHarness(async (url, options) => {
+    if (String(url).endsWith("/models")) {
+      return {
+        ok: true,
+        status: 200,
+        async json() { return { data: [{ id: "mock-model" }] }; },
+        async text() { return JSON.stringify({ data: [{ id: "mock-model" }] }); },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() { return { choices: [{ message: { content: JSON.stringify(modelPlan) } }] }; },
+      async text() { return JSON.stringify({ choices: [{ message: { content: JSON.stringify(modelPlan) } }] }); },
+    };
+  });
+
+  const initial = await harness.send({ type: "getState" });
+  assert.equal(initial.ok, true);
+  assert.equal(initial.state.folders.length, 18);
+
+  const synced = await harness.send({
+    type: "syncChannels",
+    channels: [
+      { name: "Andreas Spiess", href: "/@AndreasSpiess" },
+      { name: "3Blue1Brown", href: "/@3blue1brown" },
+      { name: "某个没见过的频道", href: "/@mystery" },
+    ],
+  });
+  assert.equal(synced.ok, true);
+  assert.equal(synced.added, 3);
+  assert.equal(synced.state.channels["/@AndreasSpiess"].folderId, "hardware");
+  assert.equal(synced.state.channels["/@mystery"].folderId, null);
+
+  const settingsBefore = await harness.send({ type: "getAiSettings" });
+  assert.equal(settingsBefore.settings.hasKey, false);
+  const saved = await harness.send({
+    type: "saveAiSettings",
+    baseUrl: "https://mock.example/v1/",
+    model: "mock-model",
+    apiKey: "sk-test-secret",
+  });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.settings.hasKey, true);
+  assert.equal("apiKey" in saved.settings, false);
+  assert.equal(harness.store["tubenest:ai-secret:v1"], "sk-test-secret");
+
+  const tested = await harness.send({ type: "testAi" });
+  assert.equal(tested.ok, true);
+  assert.equal(tested.modelCount, 1);
+  const modelCall = harness.calls.find((call) => String(call.url).endsWith("/models"));
+  assert.equal(modelCall.options.headers.Authorization, "Bearer sk-test-secret");
+
+  const suggestion = await harness.send({ type: "aiSuggest" });
+  assert.equal(suggestion.ok, true);
+  assert.equal(suggestion.plan.assignments[0].channelId, "/@mystery");
+  const chatCall = harness.calls.find((call) => String(call.url).endsWith("/chat/completions"));
+  const body = JSON.parse(chatCall.options.body);
+  assert.equal(body.model, "mock-model");
+  assert.match(body.messages[1].content, /某个没见过的频道/);
+  assert.match(body.messages[1].content, /tubenest\/plan/);
+
+  const applied = await harness.send({ type: "applyPlan", plan: suggestion.plan });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.applied, 1);
+  assert.equal(applied.state.channels["/@mystery"].folderId, "ai");
+  assert.equal(applied.state.channels["/@mystery"].source, "ai");
+
+  const undone = await harness.send({ type: "undo" });
+  assert.equal(undone.ok, true);
+  assert.equal(undone.state.channels["/@mystery"].folderId, null);
+  assert.equal(undone.state.channels["/@mystery"].source, "none");
+
+  const changed = await harness.send({
+    type: "saveAiSettings",
+    baseUrl: "https://another.example/v1",
+    model: "mock-model",
+    apiKey: "",
+  });
+  assert.equal(changed.ok, true);
+  assert.equal(changed.settings.hasKey, false, "更换接口地址后旧 Key 应被清除");
+});
+
+test("后台 AI 返回非法 JSON 时给出明确错误", async () => {
+  const harness = createHarness(async () => ({
+    ok: true,
+    status: 200,
+    async text() { return JSON.stringify({ choices: [{ message: { content: "not json" } }] }); },
+    async json() { return {}; },
+  }));
+  await harness.send({
+    type: "saveAiSettings",
+    baseUrl: "https://mock.example/v1",
+    model: "mock-model",
+    apiKey: "sk-test",
+  });
+  await harness.send({
+    type: "syncChannels",
+    channels: [{ name: "某个没见过的频道", href: "/@mystery" }],
+  });
+  const res = await harness.send({ type: "aiSuggest" });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /没有返回可解析的分类方案/);
+});
+
+test("openManager 复用并刷新已打开的整理中心页面", async () => {
+  const harness = createHarness(async () => ({ ok: true, json: async () => ({}), text: async () => "{}" }));
+  const first = await harness.send({ type: "openManager" });
+  assert.equal(first.ok, true);
+  assert.equal(first.existing, false);
+  assert.equal(harness.tabCalls.filter((call) => call.op === "create").length, 1);
+
+  const second = await harness.send({ type: "openManager" });
+  assert.equal(second.ok, true);
+  assert.equal(second.existing, true);
+  assert.equal(harness.tabCalls.filter((call) => call.op === "create").length, 1, "已有整理中心时不再新建标签页");
+  assert.equal(harness.tabCalls.filter((call) => call.op === "reload").length, 1, "重新点击时刷新已有整理中心");
+  assert.equal(harness.tabCalls.filter((call) => call.op === "update").length, 1, "已有整理中心被激活");
+});

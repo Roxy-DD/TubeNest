@@ -1,0 +1,510 @@
+#tubenest-panel,
+.tn-modal-backdrop {
+  --tn-bg: #ffffff;
+  --tn-text: #0f0f0f;
+  --tn-text-2: #606060;
+  --tn-muted: #909090;
+  --tn-border: #e5e5e5;
+  --tn-border-strong: #d9d9d9;
+  --tn-hover: #f2f2f2;
+  --tn-avatar-bg: #e5e5e5;
+  color: var(--tn-text);
+  font-family: "Roboto", "Arial", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[dark] #tubenest-panel,
+html[dark] .tn-modal-backdrop {
+  --tn-bg: #0f0f0f;
+  --tn-text: #f1f1f1;
+  --tn-text-2: #aaaaaa;
+  --tn-muted: #717171;
+  --tn-border: #272727;
+  --tn-border-strong: #3f3f3f;
+  --tn-hover: #272727;
+  --tn-avatar-bg: #272727;
+}
+
+#tubenest-panel {
+  display: block;
+  width: 100%;
+  padding: 8px 12px 24px;
+  box-sizing: border-box;
+  background: transparent;
+  overflow: visible;
+}
+
+ytd-guide-renderer.tubenest-active > *:not(#tubenest-panel) {
+  display: none !important;
+}
+
+#tubenest-panel *,
+#tubenest-panel *::before,
+#tubenest-panel *::after,
+.tn-modal-backdrop *,
+.tn-modal-backdrop *::before,
+.tn-modal-backdrop *::after {
+  box-sizing: border-box;
+}
+
+#tubenest-panel button,
+.tn-modal-backdrop button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#tubenest-panel a {
+  color: inherit;
+  text-decoration: none;
+}
+
+#tubenest-panel .tn-icon,
+.tn-modal-backdrop .tn-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+#tubenest-panel .tn-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+#tubenest-panel .tn-nav-item {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--tn-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+
+#tubenest-panel .tn-nav-item:hover {
+  background: var(--tn-hover);
+}
+
+#tubenest-panel .tn-nav-item .tn-icon {
+  width: 22px;
+  height: 22px;
+}
+
+#tubenest-panel .tn-divider {
+  height: 1px;
+  margin: 12px 0;
+  background: var(--tn-border);
+}
+
+#tubenest-panel::-webkit-scrollbar {
+  width: 8px;
+}
+
+#tubenest-panel::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: var(--tn-border-strong);
+}
+
+#tubenest-panel .tn-head {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 0 12px;
+  margin-bottom: 2px;
+}
+
+#tubenest-panel .tn-title {
+  color: var(--tn-text);
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#tubenest-panel .tn-head-actions {
+  display: flex;
+  align-items: center;
+}
+
+#tubenest-panel .tn-icon-btn,
+.tn-modal-backdrop .tn-icon-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--tn-text);
+  transition: background 0.15s ease;
+}
+
+#tubenest-panel .tn-icon-btn:hover,
+.tn-modal-backdrop .tn-icon-btn:hover {
+  background: var(--tn-hover);
+}
+
+#tubenest-panel .tn-scope-row {
+  width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--tn-text);
+  font-size: 14px;
+  transition: background 0.15s ease;
+}
+
+#tubenest-panel .tn-scope-row:hover,
+#tubenest-panel .tn-scope-row.is-active {
+  background: var(--tn-hover);
+}
+
+#tubenest-panel .tn-scope-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tubenest-panel .tn-count {
+  color: var(--tn-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#tubenest-panel .tn-count.has-items {
+  color: var(--tn-text);
+  font-weight: 500;
+}
+
+#tubenest-panel .tn-inbox-list {
+  margin-bottom: 2px;
+}
+
+#tubenest-panel .tn-tree {
+  display: flex;
+  flex-direction: column;
+}
+
+#tubenest-panel .tn-node,
+#tubenest-panel .tn-children {
+  display: flex;
+  flex-direction: column;
+}
+
+#tubenest-panel .tn-folder-row {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  padding-left: calc(var(--depth, 0) * 16px + 4px);
+  border-radius: 10px;
+  transition: background 0.15s ease;
+}
+
+#tubenest-panel .tn-folder-row:hover {
+  background: var(--tn-hover);
+}
+
+#tubenest-panel .tn-chevron {
+  width: 24px;
+  height: 40px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--tn-text-2);
+}
+
+#tubenest-panel .tn-chevron.is-leaf {
+  pointer-events: none;
+}
+
+#tubenest-panel .tn-folder-main {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 2px;
+}
+
+#tubenest-panel .tn-folder-glyph,
+.tn-modal-backdrop .tn-folder-glyph {
+  display: grid;
+  flex-shrink: 0;
+  color: var(--tn-text);
+}
+
+#tubenest-panel .tn-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tn-text);
+  font-size: 14px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tubenest-panel .tn-channel {
+  position: relative;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 calc(12px + var(--depth, 0) * 12px);
+  border-radius: 10px;
+  color: var(--tn-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  transition: background 0.15s ease;
+}
+
+#tubenest-panel .tn-channel-link {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--tn-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+#tubenest-panel .tn-channel.is-locked .tn-channel-link {
+  padding-right: 20px;
+}
+
+#tubenest-panel .tn-channel:hover {
+  background: var(--tn-hover);
+}
+
+#tubenest-panel .tn-move-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--tn-bg);
+  color: var(--tn-text-2);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+#tubenest-panel .tn-channel:hover .tn-move-btn,
+#tubenest-panel .tn-move-btn:focus-visible {
+  opacity: 1;
+}
+
+#tubenest-panel .tn-move-btn:hover {
+  background: var(--tn-border);
+  color: var(--tn-text);
+}
+
+#tubenest-panel .tn-lock {
+  position: absolute;
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  flex-shrink: 0;
+  color: var(--tn-text-2);
+}
+
+#tubenest-panel .tn-avatar {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--tn-avatar-bg);
+  color: var(--tn-muted);
+}
+
+#tubenest-panel .tn-avatar img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+#tubenest-panel .tn-avatar-fallback {
+  display: inline-grid;
+  place-items: center;
+}
+
+#tubenest-panel .tn-avatar-fallback .tn-icon {
+  width: 16px;
+  height: 16px;
+}
+
+#tubenest-panel .tn-channel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tn-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tubenest-panel .tn-empty {
+  padding: 20px 12px;
+  color: var(--tn-text-2);
+  font-size: 13px;
+}
+
+/* Move dialog */
+.tn-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.tn-modal-backdrop .tn-modal {
+  width: min(360px, 100%);
+  max-height: min(640px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--tn-border);
+  border-radius: 12px;
+  background: var(--tn-bg);
+  color: var(--tn-text);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.32);
+}
+
+.tn-modal-backdrop .tn-modal-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 16px 8px 20px;
+}
+
+.tn-modal-backdrop .tn-modal-title {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.tn-modal-backdrop .tn-modal-channel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 20px 12px;
+  color: var(--tn-text-2);
+  font-size: 13px;
+}
+
+.tn-modal-backdrop .tn-modal-channel-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tn-modal-backdrop .tn-modal-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+}
+
+.tn-modal-backdrop .tn-target-row {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 calc(12px + var(--depth, 0) * 16px);
+  border-radius: 8px;
+  color: var(--tn-text);
+  font-size: 14px;
+  transition: background 0.12s ease;
+}
+
+.tn-modal-backdrop .tn-target-row:hover {
+  background: var(--tn-hover);
+}
+
+.tn-modal-backdrop .tn-target-row.is-current {
+  background: var(--tn-hover);
+  font-weight: 500;
+}
+
+.tn-modal-backdrop .tn-target-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tn-modal-backdrop .tn-count {
+  color: var(--tn-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#tubenest-fab {
+  position: fixed;
+  left: 16px;
+  top: 68px;
+  z-index: 2002;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1));
+  border-radius: 18px;
+  background: var(--yt-spec-base-background, #ffffff);
+  color: var(--yt-spec-text-primary, #0f0f0f);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  font-family: "Roboto", "Arial", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#tubenest-fab .tn-icon {
+  display: block;
+}

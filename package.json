@@ -1,0 +1,23 @@
+{
+  "name": "tubenest",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TubeNest YouTube 订阅嵌套文件夹 Chrome 扩展",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/Roxy-DD/TubeNest#readme",
+  "bugs": {
+    "url": "https://github.com/Roxy-DD/TubeNest/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Roxy-DD/TubeNest.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/shared.test.mjs tests/background.test.mjs tests/mcp.test.mjs",
+    "test:e2e": "node scripts/e2e-extension.mjs",
+    "test:all": "node --test tests/shared.test.mjs tests/background.test.mjs tests/mcp.test.mjs && node scripts/e2e-extension.mjs"
+  }
+}

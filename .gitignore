@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Local secrets and exported backups
+.env
+.env.*
+tubenest-backup-*.json
+tubenest-storage-dump.json
+.tubenest-*/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
