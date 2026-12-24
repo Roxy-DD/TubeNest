@@ -25,10 +25,22 @@
     hidden: false,
     lastSignature: "",
     moveChannelId: null,
+    pendingSync: false,
   };
   let triedExpandNative = false;
+  let expandedInitialized = false;
+  let panelDom = null;
+  let cachedGuideEl = null;
+  let observedGuideEl = null;
+  let nativeObserver = null;
+  let nativeDebounceTimer = null;
+  let panelRenderRaf = 0;
+  let resizeRaf = 0;
+  let refreshInFlight = null;
+  let refreshAgain = false;
 
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const iconTemplates = new Map();
   const ICON_PATHS = {
     home: ["M4 10.5 12 4l8 6.5V20H4Z", "M9.5 20v-6h5v6"],
     shorts: ["M5 7a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z", "m10.2 8.5 5 3.5-5 3.5Z"],
@@ -51,6 +63,9 @@
   };
 
   function icon(name, size = 20) {
+    const key = `${name}:${size}`;
+    let tpl = iconTemplates.get(key);
+    if (tpl) return tpl.cloneNode(true);
     const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("class", "tn-icon");
     svg.setAttribute("width", String(size));
@@ -67,7 +82,8 @@
       path.setAttribute("d", d);
       svg.appendChild(path);
     }
-    return svg;
+    iconTemplates.set(key, svg);
+    return svg.cloneNode(true);
   }
 
   function h(tag, attrs = {}, ...children) {
@@ -118,17 +134,25 @@
   }
 
   function guideRoot() {
-    const candidates = [
-      document.querySelector("ytd-guide-renderer"),
-      document.querySelector("#guide"),
-      document.querySelector("ytd-mini-guide-renderer"),
-    ];
+    const primary = cachedGuideEl?.isConnected ? cachedGuideEl : null;
+    const candidates = primary
+      ? [primary]
+      : [document.querySelector("ytd-guide-renderer"), document.querySelector("#guide"), document.querySelector("ytd-mini-guide-renderer")];
     for (const el of candidates) {
       if (!el) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width >= 150 && rect.height >= 200) return el;
+      if (rect.width >= 150 && rect.height >= 200) {
+        cachedGuideEl = el;
+        return el;
+      }
     }
     return null;
+  }
+
+  function nativeGuideElement() {
+    if (cachedGuideEl?.isConnected) return cachedGuideEl;
+    cachedGuideEl = document.querySelector("ytd-guide-renderer") || document.getElementById("guide");
+    return cachedGuideEl;
   }
 
   function normalizedImageUrl(img) {
@@ -208,19 +232,28 @@
     return Object.values(state.library.channels).filter((c) => c.subscribed !== false);
   }
 
+  const channelRowCache = new Map();
+  const folderNodeCache = new Map();
+
   function avatarNode(channel) {
     if (channel.avatar) {
-      return h("span", { class: "tn-avatar" }, h("img", { src: channel.avatar, alt: "", referrerpolicy: "no-referrer" }));
+      return h(
+        "span",
+        { class: "tn-avatar" },
+        h("img", { src: channel.avatar, alt: "", width: "24", height: "24", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" }),
+      );
     }
     return h("span", { class: "tn-avatar tn-avatar-fallback", "aria-hidden": "true" }, icon("user", 16));
   }
 
   function renderChannel(channel, depth = null) {
-    const attrs = { class: `tn-channel ${channel.locked ? "is-locked" : ""}`, "data-tn-channel": channel.id };
-    if (depth !== null) attrs.style = `--depth:${depth}`;
-    return h(
+    const depthStyle = depth !== null ? `--depth:${depth}` : "";
+    const sig = `${channel.name}\u0000${channel.href}\u0000${channel.avatar || ""}\u0000${channel.locked ? 1 : 0}\u0000${depthStyle}`;
+    const cached = channelRowCache.get(channel.id);
+    if (cached && cached.sig === sig) return cached.el;
+    const el = h(
       "div",
-      attrs,
+      { class: `tn-channel ${channel.locked ? "is-locked" : ""}`, "data-tn-channel": channel.id, ...(depthStyle ? { style: depthStyle } : {}) },
       h("a", { class: "tn-channel-link", href: channel.href, title: channel.name }, avatarNode(channel), h("span", { class: "tn-channel-name", text: channel.name })),
       channel.locked ? h("span", { class: "tn-lock", title: "已锁定" }, icon("lock", 13)) : null,
       h(
@@ -229,53 +262,106 @@
         icon("folderMove", 16),
       ),
     );
+    channelRowCache.set(channel.id, { el, sig });
+    return el;
   }
 
-  function renderFolderNode(folder, depth) {
-    const lib = state.library;
-    const children = Core.childFolders(lib.folders, folder.id);
-    const direct = Object.values(lib.channels).filter((c) => c.folderId === folder.id && c.subscribed !== false);
+  function reconcileChildren(container, nodes) {
+    const current = container.childNodes;
+    let same = current.length === nodes.length;
+    if (same) {
+      for (let i = 0; i < nodes.length; i++) {
+        if (current[i] !== nodes[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) return;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const ref = container.childNodes[i] || null;
+      if (ref !== node) container.insertBefore(node, ref);
+    }
+    while (container.childNodes.length > nodes.length) container.removeChild(container.lastChild);
+  }
+
+  function ensureFolderCacheEntry(folder) {
+    let entry = folderNodeCache.get(folder.id);
+    if (entry) return entry;
+    const chevronSlot = h("span", { class: "tn-chevron-slot" });
+    const glyphSlot = h("span", { class: "tn-folder-glyph" });
+    const nameEl = h("span", { class: "tn-folder-name" });
+    const countEl = h("span", { class: "tn-count" });
+    const mainBtn = h("button", { type: "button", class: "tn-folder-main", "data-tn-folder": folder.id }, glyphSlot, nameEl, countEl);
+    const rowEl = h("div", { class: "tn-folder-row", "data-tn-node": folder.id }, chevronSlot, mainBtn);
+    const el = h("div", { class: "tn-node" }, rowEl);
+    entry = { el, rowEl, mainBtn, chevronSlot, glyphSlot, nameEl, countEl, childrenEl: null, hasItems: null, expanded: null, glyphOpen: null, folderName: null, depth: null };
+    folderNodeCache.set(folder.id, entry);
+    return entry;
+  }
+
+  function renderFolderNode(folder, depth, libIndex) {
+    const fIndex = libIndex.folderIndex;
+    const children = fIndex.children.get(folder.id) || [];
+    const directAll = libIndex.direct.get(folder.id) || [];
+    const direct = directAll.filter((c) => c.subscribed !== false);
     const hasItems = children.length > 0 || direct.length > 0;
     const expanded = hasItems && state.expanded.has(folder.id);
-    const count = Core.folderCount(lib, folder.id);
-    const chevron = hasItems
-      ? h(
-          "button",
-          {
-            type: "button",
-            class: "tn-chevron",
-            "data-tn-toggle": folder.id,
-            "aria-label": `${expanded ? "折叠" : "展开"} ${folder.name}`,
-            "aria-expanded": String(expanded),
-          },
-          icon(expanded ? "chevronDown" : "chevronRight", 16),
-        )
-      : h("span", { class: "tn-chevron is-leaf", "aria-hidden": "true" });
-    const row = h(
-      "div",
-      { class: "tn-folder-row", style: `--depth:${depth}` },
-      chevron,
-      h(
-        "button",
-        { type: "button", class: "tn-folder-main", "data-tn-folder": folder.id, title: folder.name },
-        h("span", { class: "tn-folder-glyph" }, icon(expanded ? "folderOpen" : "folder", 20)),
-        h("span", { class: "tn-folder-name", text: folder.name }),
-        h("span", { class: "tn-count", text: String(count) }),
-      ),
-    );
-    const node = h("div", { class: "tn-node" }, row);
-    if (expanded) {
-      const nested = h("div", { class: "tn-children" });
-      for (const child of children) nested.appendChild(renderFolderNode(child, depth + 1));
-      for (const channel of direct) nested.appendChild(renderChannel(channel, depth + 1));
-      node.appendChild(nested);
+    const count = libIndex.counts.get(folder.id) || 0;
+    const entry = ensureFolderCacheEntry(folder);
+
+    if (entry.depth !== depth) {
+      entry.depth = depth;
+      entry.rowEl.style.cssText = `--depth:${depth}`;
     }
-    return node;
+    if (entry.hasItems !== hasItems) {
+      entry.hasItems = hasItems;
+      entry.chevronSlot.replaceChildren(
+        hasItems
+          ? h("button", { type: "button", class: "tn-chevron", "data-tn-toggle": folder.id }, icon(expanded ? "chevronDown" : "chevronRight", 16))
+          : h("span", { class: "tn-chevron is-leaf", "aria-hidden": "true" }),
+      );
+      entry.expanded = null;
+    }
+    if (entry.expanded !== expanded || entry.folderName !== folder.name) {
+      entry.expanded = expanded;
+      entry.folderName = folder.name;
+      const chevronBtn = entry.chevronSlot.firstElementChild;
+      if (chevronBtn && chevronBtn.hasAttribute("data-tn-toggle")) {
+        chevronBtn.setAttribute("aria-label", `${expanded ? "折叠" : "展开"} ${folder.name}`);
+        chevronBtn.setAttribute("aria-expanded", String(expanded));
+        chevronBtn.replaceChildren(icon(expanded ? "chevronDown" : "chevronRight", 16));
+      }
+    }
+    if (entry.glyphOpen !== expanded) {
+      entry.glyphOpen = expanded;
+      entry.glyphSlot.replaceChildren(icon(expanded ? "folderOpen" : "folder", 20));
+    }
+    if (entry.mainBtn.title !== folder.name) entry.mainBtn.title = folder.name;
+    if (entry.nameEl.textContent !== folder.name) entry.nameEl.textContent = folder.name;
+    const countText = String(count);
+    if (entry.countEl.textContent !== countText) entry.countEl.textContent = countText;
+
+    if (expanded) {
+      if (!entry.childrenEl) entry.childrenEl = h("div", { class: "tn-children" });
+      const desired = [];
+      for (const child of children) desired.push(renderFolderNode(child, depth + 1, libIndex));
+      for (const channel of direct) desired.push(renderChannel(channel, depth + 1));
+      reconcileChildren(entry.childrenEl, desired);
+      if (entry.childrenEl.parentNode !== entry.el) entry.el.appendChild(entry.childrenEl);
+    } else if (entry.childrenEl && entry.childrenEl.parentNode === entry.el) {
+      entry.el.removeChild(entry.childrenEl);
+    }
+    return entry.el;
   }
 
-  function ensureExpandedForChannels() {
+  function ensureInitialExpanded() {
+    if (expandedInitialized) return;
+    expandedInitialized = true;
+    const libIndex = Core.getLibraryIndex(state.library);
     for (const folder of state.library.folders) {
-      if (Core.folderCount(state.library, folder.id) > 0) state.expanded.add(folder.id);
+      if ((libIndex.counts.get(folder.id) || 0) > 0) state.expanded.add(folder.id);
     }
   }
 
@@ -283,76 +369,123 @@
     return h("a", { class: "tn-nav-item", href }, icon(iconName, 22), h("span", { text: label }));
   }
 
+  function ensurePanelShell(panel) {
+    if (panelDom && panelDom.shell === panel) return;
+    const topNav = h(
+      "nav",
+      { class: "tn-nav" },
+      navItem("/", "home", "首页"),
+      navItem("/shorts", "shorts", "Shorts"),
+      navItem("/feed/subscriptions", "subscriptions", "订阅"),
+    );
+    const divider1 = h("div", { class: "tn-divider" });
+    const head = h(
+      "div",
+      { class: "tn-head" },
+      h("span", { class: "tn-title", text: "订阅文件夹" }),
+      h(
+        "div",
+        { class: "tn-head-actions" },
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "refresh", title: "重新扫描", "aria-label": "重新扫描" }, icon("refresh", 18)),
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "open-manager", title: "打开整理中心", "aria-label": "打开整理中心" }, icon("openInNew", 18)),
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "restore", title: "恢复原生侧边栏", "aria-label": "恢复原生侧边栏" }, icon("x", 18)),
+      ),
+    );
+    const totalCountEl = h("span", { class: "tn-count" });
+    const allBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "expand-all" }, icon("layers", 20), h("span", { class: "tn-scope-name", text: "全部订阅" }), totalCountEl);
+    const inboxCountEl = h("span", { class: "tn-count" });
+    const inboxBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "toggle-inbox" }, icon("inbox", 20), h("span", { class: "tn-scope-name", text: "未分类" }), inboxCountEl);
+    const inboxList = h("div", { class: "tn-inbox-list" });
+    const tree = h("div", { class: "tn-tree" });
+    const empty = h("div", { class: "tn-empty", text: "未检测到订阅频道" });
+    const divider2 = h("div", { class: "tn-divider" });
+    const bottomNav = h(
+      "nav",
+      { class: "tn-nav" },
+      navItem("/feed/you", "user", "您"),
+      navItem("/feed/history", "clock", "历史记录"),
+      navItem("/playlist?list=WL", "playSquare", "稍后观看"),
+      navItem("/playlist?list=LL", "thumbsUp", "赞过的视频"),
+    );
+    panelDom = {
+      shell: panel,
+      staticNodes: [topNav, divider1, head, allBtn, inboxBtn],
+      tailNodes: [divider2, bottomNav],
+      totalCountEl,
+      inboxCountEl,
+      inboxBtn,
+      inboxList,
+      tree,
+      empty,
+    };
+    panel.replaceChildren(topNav, divider1, head, allBtn, inboxBtn, tree, divider2, bottomNav);
+  }
+
   function renderPanel() {
     const panel = document.getElementById("tubenest-panel");
     if (!panel) return;
-    const lib = state.library;
-    const channels = subscribedChannels();
-    const inbox = channels.filter((c) => !c.folderId);
-    const fragment = document.createDocumentFragment();
-    fragment.appendChild(
-      h(
-        "nav",
-        { class: "tn-nav" },
-        navItem("/", "home", "首页"),
-        navItem("/shorts", "shorts", "Shorts"),
-        navItem("/feed/subscriptions", "subscriptions", "订阅"),
-      ),
-    );
-    fragment.appendChild(h("div", { class: "tn-divider" }));
-    fragment.appendChild(
-      h(
-        "div",
-        { class: "tn-head" },
-        h("span", { class: "tn-title", text: "订阅文件夹" }),
-        h(
-          "div",
-          { class: "tn-head-actions" },
-          h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "refresh", title: "重新扫描", "aria-label": "重新扫描" }, icon("refresh", 18)),
-          h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "open-manager", title: "打开整理中心", "aria-label": "打开整理中心" }, icon("openInNew", 18)),
-          h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "restore", title: "恢复原生侧边栏", "aria-label": "恢复原生侧边栏" }, icon("x", 18)),
-        ),
-      ),
-    );
-    fragment.appendChild(
-      h(
-        "button",
-        { type: "button", class: "tn-scope-row", "data-tn-action": "expand-all" },
-        icon("layers", 20),
-        h("span", { class: "tn-scope-name", text: "全部订阅" }),
-        h("span", { class: "tn-count", text: String(channels.length) }),
-      ),
-    );
-    fragment.appendChild(
-      h(
-        "button",
-        { type: "button", class: `tn-scope-row ${state.showInbox ? "is-active" : ""}`, "data-tn-action": "toggle-inbox" },
-        icon("inbox", 20),
-        h("span", { class: "tn-scope-name", text: "未分类" }),
-        h("span", { class: `tn-count ${inbox.length ? "has-items" : ""}`, text: String(inbox.length) }),
-      ),
-    );
-    if (state.showInbox) {
-      const list = h("div", { class: "tn-inbox-list" });
-      for (const channel of inbox) list.appendChild(renderChannel(channel));
-      fragment.appendChild(list);
+    ensurePanelShell(panel);
+    const libIndex = Core.getLibraryIndex(state.library);
+    const channels = [];
+    for (const c of Object.values(state.library.channels)) {
+      if (c.subscribed !== false) channels.push(c);
     }
-    const tree = h("div", { class: "tn-tree" });
-    for (const folder of Core.topFolders(lib.folders)) tree.appendChild(renderFolderNode(folder, 0));
-    fragment.appendChild(tree);
-    if (channels.length === 0) fragment.appendChild(h("div", { class: "tn-empty", text: "未检测到订阅频道" }));
-    fragment.appendChild(h("div", { class: "tn-divider" }));
-    fragment.appendChild(
-      h(
-        "nav",
-        { class: "tn-nav" },
-        navItem("/feed/you", "user", "您"),
-        navItem("/feed/history", "clock", "历史记录"),
-        navItem("/playlist?list=WL", "playSquare", "稍后观看"),
-        navItem("/playlist?list=LL", "thumbsUp", "赞过的视频"),
-      ),
-    );
-    panel.replaceChildren(fragment);
+    const inbox = [];
+    for (const c of channels) if (!c.folderId) inbox.push(c);
+
+    const totalText = String(channels.length);
+    if (panelDom.totalCountEl.textContent !== totalText) panelDom.totalCountEl.textContent = totalText;
+    const inboxText = String(inbox.length);
+    if (panelDom.inboxCountEl.textContent !== inboxText) panelDom.inboxCountEl.textContent = inboxText;
+    panelDom.inboxCountEl.classList.toggle("has-items", inbox.length > 0);
+    panelDom.inboxBtn.classList.toggle("is-active", state.showInbox);
+
+    const desired = [...panelDom.staticNodes];
+    if (state.showInbox) {
+      const inboxNodes = inbox.map((c) => renderChannel(c, null));
+      reconcileChildren(panelDom.inboxList, inboxNodes);
+      desired.push(panelDom.inboxList);
+    }
+    desired.push(panelDom.tree);
+    const treeNodes = Core.topFolders(state.library.folders).map((folder) => renderFolderNode(folder, 0, libIndex));
+    reconcileChildren(panelDom.tree, treeNodes);
+    if (channels.length === 0) desired.push(panelDom.empty);
+    desired.push(...panelDom.tailNodes);
+    reconcileChildren(panelDom.shell, desired);
+
+    // Prune caches for channels/folders that no longer exist.
+    const channelIds = new Set(Object.keys(state.library.channels));
+    for (const id of channelRowCache.keys()) {
+      if (!channelIds.has(id)) channelRowCache.delete(id);
+    }
+    const folderIds = new Set(state.library.folders.map((f) => f.id));
+    for (const id of folderNodeCache.keys()) {
+      if (!folderIds.has(id)) folderNodeCache.delete(id);
+    }
+  }
+
+  function schedulePanelRender() {
+    if (panelRenderRaf) return;
+    const run = () => {
+      panelRenderRaf = 0;
+      renderPanel();
+      if (state.moveChannelId) renderMoveDialog();
+    };
+    if (typeof requestAnimationFrame === "function") panelRenderRaf = requestAnimationFrame(run);
+    else panelRenderRaf = setTimeout(run, 16);
+  }
+
+  function applyLibrary(next, { immediate = false } = {}) {
+    if (!next || next === state.library) return false;
+    state.library = next;
+    ensureInitialExpanded();
+    if (immediate) {
+      renderPanel();
+      if (state.moveChannelId) renderMoveDialog();
+    } else {
+      schedulePanelRender();
+    }
+    return true;
   }
 
   function flattenFolders(folders, parentId = null, depth = 0, out = []) {
@@ -436,118 +569,203 @@
     if (!channelId) return;
     const res = await send({ type: "moveChannel", channelId, folderId: folderId || null });
     if (res.ok && res.state) {
-      state.library = res.state;
       closeMoveDialog();
+      applyLibrary(res.state, { immediate: true });
+    }
+  }
+
+  function expandAllWithItems() {
+    const libIndex = Core.getLibraryIndex(state.library);
+    for (const folder of state.library.folders) {
+      if ((libIndex.counts.get(folder.id) || 0) > 0) state.expanded.add(folder.id);
+    }
+  }
+
+  function handlePanelClick(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const moveBtn = target.closest("[data-tn-move]");
+    if (moveBtn) {
+      state.moveChannelId = moveBtn.getAttribute("data-tn-move");
+      renderMoveDialog();
+      return;
+    }
+    const toggle = target.closest("[data-tn-toggle]");
+    const folder = toggle ? null : target.closest("[data-tn-folder]");
+    const folderId = toggle ? toggle.getAttribute("data-tn-toggle") : folder ? folder.getAttribute("data-tn-folder") : null;
+    if (folderId) {
+      if (state.expanded.has(folderId)) state.expanded.delete(folderId);
+      else state.expanded.add(folderId);
+      renderPanel();
+      return;
+    }
+    const action = target.closest("[data-tn-action]")?.getAttribute("data-tn-action");
+    if (action === "restore") {
+      state.hidden = true;
+      if (nativeDebounceTimer) {
+        clearTimeout(nativeDebounceTimer);
+        nativeDebounceTimer = null;
+      }
+      syncPanel();
+      return;
+    }
+    if (action === "refresh") {
+      refreshChannels(true);
+      return;
+    }
+    if (action === "open-manager") {
+      send({ type: "openManager" }).then((res) => {
+        if (!res.ok) window.open(chrome.runtime.getURL("manager.html"), "_blank", "noopener");
+      });
+      return;
+    }
+    if (action === "toggle-inbox") {
+      state.showInbox = !state.showInbox;
+      renderPanel();
+      return;
+    }
+    if (action === "expand-all") {
+      expandAllWithItems();
+      state.showInbox = true;
       renderPanel();
     }
   }
 
   function syncPanel() {
-    const guide = document.querySelector("ytd-guide-renderer");
+    const guide = document.querySelector("ytd-guide-renderer") || nativeGuideElement();
     let panel = document.getElementById("tubenest-panel");
     if (!guide) return;
     if (state.hidden) {
-      guide.classList.remove("tubenest-active");
-      if (panel) panel.style.display = "none";
+      if (guide.classList.contains("tubenest-active")) guide.classList.remove("tubenest-active");
+      if (panel && panel.style.display !== "none") panel.style.display = "none";
       return;
     }
     if (!panel) {
       panel = h("div", { id: "tubenest-panel", role: "navigation", "aria-label": "订阅文件夹" });
-      panel.addEventListener("click", async (event) => {
-        const target = event.target instanceof Element ? event.target : null;
-        if (!target) return;
-        const moveBtn = target.closest("[data-tn-move]");
-        if (moveBtn) {
-          state.moveChannelId = moveBtn.getAttribute("data-tn-move");
-          renderMoveDialog();
-          return;
-        }
-        const toggle = target.closest("[data-tn-toggle]");
-        if (toggle) {
-          const id = toggle.getAttribute("data-tn-toggle");
-          if (state.expanded.has(id)) state.expanded.delete(id);
-          else state.expanded.add(id);
-          renderPanel();
-          return;
-        }
-        const folder = target.closest("[data-tn-folder]");
-        if (folder) {
-          const id = folder.getAttribute("data-tn-folder");
-          if (state.expanded.has(id)) state.expanded.delete(id);
-          else state.expanded.add(id);
-          renderPanel();
-          return;
-        }
-        const action = target.closest("[data-tn-action]")?.getAttribute("data-tn-action");
-        if (action === "restore") {
-          state.hidden = true;
-          syncPanel();
-          return;
-        }
-        if (action === "refresh") {
-          await refreshChannels(true);
-          return;
-        }
-        if (action === "open-manager") {
-          const res = await send({ type: "openManager" });
-          if (!res.ok) window.open(chrome.runtime.getURL("manager.html"), "_blank", "noopener");
-          return;
-        }
-        if (action === "toggle-inbox") {
-          state.showInbox = !state.showInbox;
-          renderPanel();
-          return;
-        }
-        if (action === "expand-all") {
-          ensureExpandedForChannels();
-          state.showInbox = true;
-          renderPanel();
-        }
-      });
+      panel.addEventListener("click", handlePanelClick);
       guide.appendChild(panel);
       renderPanel();
     } else if (panel.parentElement !== guide) {
       guide.appendChild(panel);
     }
-    panel.style.display = "";
-    guide.classList.add("tubenest-active");
+    if (panel.style.display) panel.style.display = "";
+    if (!guide.classList.contains("tubenest-active")) guide.classList.add("tubenest-active");
   }
 
-  async function refreshChannels(forceRender = false) {
+  async function runRefreshOnce(forceSync) {
     const expandedNow = maybeExpandNativeSubscriptions();
     if (expandedNow) await new Promise((resolve) => setTimeout(resolve, 650));
+    ensureNativeObserver();
     let raw = extractFromGuide();
     if (raw.length === 0 && location.pathname.startsWith("/feed/channels")) raw = extractFromChannelsPage();
     const observed = Core.sanitizeObservedChannels(raw);
     const signature = observed.map((c) => `${c.id}\t${c.name}\t${c.avatar}`).join("|");
-    if (signature !== state.lastSignature || forceRender) {
+    if (signature !== state.lastSignature || (forceSync && observed.length > 0)) {
       const res = await send({ type: "syncChannels", channels: observed });
       if (res.ok && res.state) {
-        state.library = res.state;
         state.lastSignature = signature;
-        ensureExpandedForChannels();
-        renderPanel();
+        applyLibrary(res.state);
       }
     }
     syncPanel();
   }
 
-  async function waitForNativeGuide(maxMs = 12000) {
-    const start = Date.now();
-    while (Date.now() - start < maxMs) {
-      const root = guideRoot();
-      if (root && root.querySelector('a[href^="/@"], a[href^="/channel/"]')) return true;
-      await new Promise((resolve) => setTimeout(resolve, 250));
+  function refreshChannels(forceSync = false) {
+    if (state.hidden || (!forceSync && document.visibilityState === "hidden")) {
+      state.pendingSync = true;
+      return Promise.resolve();
     }
-    return false;
+    if (refreshInFlight) {
+      if (forceSync) refreshAgain = true;
+      return refreshInFlight;
+    }
+    refreshInFlight = (async () => {
+      try {
+        await runRefreshOnce(forceSync);
+        while (refreshAgain) {
+          refreshAgain = false;
+          await runRefreshOnce(false);
+        }
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+    return refreshInFlight;
+  }
+
+  function scheduleNativeRefresh(delay = 400) {
+    if (state.hidden || document.visibilityState === "hidden") {
+      state.pendingSync = true;
+      return;
+    }
+    if (nativeDebounceTimer) clearTimeout(nativeDebounceTimer);
+    nativeDebounceTimer = setTimeout(() => {
+      nativeDebounceTimer = null;
+      refreshChannels(false);
+    }, delay);
+  }
+
+  function ensureNativeObserver() {
+    if (typeof MutationObserver !== "function") return;
+    const guide = document.querySelector("ytd-guide-renderer") || document.getElementById("guide");
+    if (!guide) return;
+    if (nativeObserver && observedGuideEl === guide) return;
+    if (!nativeObserver) nativeObserver = new MutationObserver(onNativeMutations);
+    else nativeObserver.disconnect();
+    observedGuideEl = guide;
+    nativeObserver.observe(guide, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src", "srcset", "disable-upgrade"],
+    });
+  }
+
+  function onNativeMutations(records) {
+    const guide = observedGuideEl;
+    if (!guide || state.hidden || document.visibilityState === "hidden") return;
+    for (const record of records) {
+      const t = record.target;
+      if (!t || !guide.contains(t)) continue;
+      const el = t.nodeType === 1 ? t : t.parentElement;
+      if (el && el.closest("#tubenest-panel, #tubenest-modal-root")) continue;
+      scheduleNativeRefresh(400);
+      return;
+    }
+  }
+
+  function waitForNativeGuide(maxMs = 12000) {
+    const found = () => {
+      const root = guideRoot();
+      return Boolean(root && root.querySelector('a[href^="/@"], a[href^="/channel/"]'));
+    };
+    if (found()) return Promise.resolve(true);
+    if (typeof MutationObserver !== "function") return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), maxMs);
+      const observer = new MutationObserver(() => {
+        if (document.querySelector("ytd-guide-renderer") && found()) finish(true);
+      });
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    });
   }
 
   async function init() {
     const res = await send({ type: "getState" });
     if (res.ok && res.state) state.library = res.state;
-    ensureExpandedForChannels();
+    ensureInitialExpanded();
+    syncPanel();
     await waitForNativeGuide();
     await refreshChannels(true);
+    syncPanel();
   }
 
   ensureModalRoot().addEventListener("click", (event) => {
@@ -563,13 +781,33 @@
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local" || !changes[STATE_KEY]?.newValue) return;
-    state.library = Core.normalizeState(changes[STATE_KEY].newValue);
-    renderPanel();
-    if (state.moveChannelId) renderMoveDialog();
+    applyLibrary(changes[STATE_KEY].newValue);
   });
 
-  window.addEventListener("yt-navigate-finish", () => setTimeout(() => refreshChannels(true), 300));
-  window.addEventListener("resize", syncPanel);
+  window.addEventListener("yt-navigate-finish", () => {
+    setTimeout(() => {
+      if (state.hidden) return;
+      syncPanel();
+      refreshChannels(false);
+    }, 350);
+  });
+  window.addEventListener(
+    "resize",
+    () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        syncPanel();
+      });
+    },
+    { passive: true },
+  );
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.pendingSync && !state.hidden) {
+      state.pendingSync = false;
+      refreshChannels(false);
+    }
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (state.moveChannelId) {
@@ -581,5 +819,4 @@
   });
 
   init();
-  setInterval(() => refreshChannels(false), 2000);
 })();

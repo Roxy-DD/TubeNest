@@ -1263,6 +1263,12 @@ p {
   flex-direction: column;
 }
 
+.channel-list .tn-vspacer {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+}
+
 .channel-row {
   min-height: 64px;
   padding-top: 8px;

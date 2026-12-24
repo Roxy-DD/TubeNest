@@ -202,17 +202,20 @@ function waitForState(timeoutMs = 6000) {
 }
 
 function folderSummary(state) {
+  const index = Core.getFolderIndex(state.folders);
+  const libIndex = Core.getLibraryIndex(state);
   return state.folders.map((folder) => ({
     id: folder.id,
     name: folder.name,
     parentId: folder.parentId || null,
-    path: Core.folderPathNames(state.folders, folder.id).join(" / "),
-    count: Core.folderCount(state, folder.id),
+    path: index.pathText.get(folder.id) || folder.name,
+    count: libIndex.counts.get(folder.id) || 0,
   }));
 }
 
 function stateSummary(state) {
   const channels = Object.values(state.channels);
+  const index = Core.getFolderIndex(state.folders);
   return {
     folders: folderSummary(state),
     channels: channels.map((channel) => ({
@@ -220,7 +223,7 @@ function stateSummary(state) {
       name: channel.name,
       handle: channel.handle || "",
       folderId: channel.folderId || null,
-      folderPath: channel.folderId ? Core.folderPathNames(state.folders, channel.folderId).join(" / ") : null,
+      folderPath: channel.folderId ? index.pathText.get(channel.folderId) || null : null,
       locked: Boolean(channel.locked),
       source: channel.source || "none",
     })),

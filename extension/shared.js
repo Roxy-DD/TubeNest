@@ -48,6 +48,15 @@
   const MAX_FOLDERS = 500;
   const MAX_CHANNELS = 5000;
   const MAX_NAME = 80;
+  const collator = typeof Intl !== "undefined" ? new Intl.Collator("zh-CN") : null;
+
+  function compareNames(a, b) {
+    return collator ? collator.compare(a, b) : String(a).localeCompare(String(b));
+  }
+
+  function sortFolders(list) {
+    return list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || compareNames(a.name, b.name));
+  }
 
   function now() {
     return Date.now();
@@ -130,56 +139,146 @@
     return out;
   }
 
+  const folderIndexCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+  const libraryIndexCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+  function getFolderIndex(folders) {
+    const list = Array.isArray(folders) ? folders : [];
+    if (folderIndexCache) {
+      const cached = folderIndexCache.get(list);
+      if (cached && cached.count === list.length) return cached;
+    }
+    const byId = new Map();
+    const children = new Map();
+    for (const folder of list) {
+      if (!folder || !folder.id) continue;
+      if (!byId.has(folder.id)) byId.set(folder.id, folder);
+      const key = folder.parentId || null;
+      let bucket = children.get(key);
+      if (!bucket) children.set(key, (bucket = []));
+      bucket.push(folder);
+    }
+    for (const bucket of children.values()) sortFolders(bucket);
+    const top = children.get(null) || [];
+    // Cache full paths once per folder tree (cycle-safe).
+    const pathNames = new Map();
+    const pathText = new Map();
+    const building = new Set();
+    const buildPath = (id) => {
+      if (pathNames.has(id)) return pathNames.get(id);
+      const folder = byId.get(id);
+      if (!folder || building.has(id)) return [];
+      building.add(id);
+      const parentPath = folder.parentId && byId.has(folder.parentId) ? buildPath(folder.parentId) : [];
+      const names = [...parentPath, folder.name];
+      building.delete(id);
+      pathNames.set(id, names);
+      pathText.set(id, names.join(" / "));
+      return names;
+    };
+    for (const folder of list) if (folder?.id) buildPath(folder.id);
+    const index = { count: list.length, byId, children, top, pathNames, pathText };
+    if (folderIndexCache) folderIndexCache.set(list, index);
+    return index;
+  }
+
+  function getDescendantsFromIndex(index, folderId) {
+    const ids = new Set();
+    const stack = [folderId];
+    while (stack.length) {
+      const current = stack.pop();
+      if (ids.has(current)) continue;
+      ids.add(current);
+      const kids = index.children.get(current);
+      if (kids) for (const child of kids) stack.push(child.id);
+    }
+    return ids;
+  }
+
+  function getLibraryIndex(state) {
+    if (libraryIndexCache && state && typeof state === "object") {
+      const cached = libraryIndexCache.get(state);
+      if (cached && cached.folders === state.folders && cached.channels === state.channels) return cached;
+    }
+    const folderIndex = getFolderIndex(state.folders);
+    const counts = new Map();
+    const direct = new Map();
+    const inbox = [];
+    const channels = Object.values(state.channels || {});
+    for (const channel of channels) {
+      if (!channel?.folderId) inbox.push(channel);
+      let bucket = direct.get(channel.folderId || null);
+      if (!bucket) direct.set(channel.folderId || null, (bucket = []));
+      bucket.push(channel);
+      // Increment descendant counts up the ancestor chain (acyclic after normalize).
+      let cursor = folderIndex.byId.get(channel.folderId);
+      const seen = new Set();
+      while (cursor && !seen.has(cursor.id)) {
+        seen.add(cursor.id);
+        counts.set(cursor.id, (counts.get(cursor.id) || 0) + 1);
+        cursor = cursor.parentId ? folderIndex.byId.get(cursor.parentId) : null;
+      }
+    }
+    const members = new Map();
+    for (const folder of state.folders || []) {
+      if (!folder?.id) continue;
+      const desc = getDescendantsFromIndex(folderIndex, folder.id);
+      const list = [];
+      for (const id of desc) {
+        const bucket = direct.get(id);
+        if (bucket) for (const c of bucket) list.push(c);
+      }
+      members.set(folder.id, list);
+    }
+    const libIndex = { folders: state.folders, channels: state.channels, folderIndex, counts, direct, inbox, members };
+    if (libraryIndexCache && state && typeof state === "object") libraryIndexCache.set(state, libIndex);
+    return libIndex;
+  }
+
   function topFolders(folders) {
-    return folders.filter((f) => !f.parentId).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+    return getFolderIndex(folders).top;
   }
 
   function childFolders(folders, parentId) {
-    return folders.filter((f) => f.parentId === parentId).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+    return getFolderIndex(folders).children.get(parentId || null) || [];
   }
 
   function folderById(folders, id) {
-    return folders.find((f) => f.id === id) || null;
+    return getFolderIndex(folders).byId.get(id) || null;
   }
 
   function folderPath(folders, id) {
+    const index = getFolderIndex(folders);
     const path = [];
     const seen = new Set();
-    let current = folderById(folders, id);
+    let current = index.byId.get(id) || null;
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
       path.unshift(current);
-      current = current.parentId ? folderById(folders, current.parentId) : null;
+      current = current.parentId ? index.byId.get(current.parentId) || null : null;
     }
     return path;
   }
 
   function folderPathNames(folders, id) {
-    return folderPath(folders, id).map((f) => f.name);
+    const cached = getFolderIndex(folders).pathNames.get(id);
+    return cached ? cached.slice() : [];
+  }
+
+  function folderPathText(folders, id) {
+    return getFolderIndex(folders).pathText.get(id) || "";
   }
 
   function descendantFolderIds(folders, id) {
-    const ids = new Set([id]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const folder of folders) {
-        if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-          ids.add(folder.id);
-          changed = true;
-        }
-      }
-    }
-    return ids;
+    return getDescendantsFromIndex(getFolderIndex(folders), id);
   }
 
   function channelsInFolder(state, folderId) {
-    const ids = descendantFolderIds(state.folders, folderId);
-    return Object.values(state.channels).filter((channel) => channel.folderId && ids.has(channel.folderId));
+    return (getLibraryIndex(state).members.get(folderId) || []).slice();
   }
 
   function folderCount(state, folderId) {
-    return channelsInFolder(state, folderId).length;
+    return getLibraryIndex(state).counts.get(folderId) || 0;
   }
 
   function normalizeState(raw) {
@@ -187,6 +286,8 @@
     const sourceFolders = Array.isArray(base.folders) ? base.folders : DEFAULT_FOLDERS;
     const folders = [];
     const ids = new Set();
+    const folderMap = new Map();
+    const ts = now();
     for (const folder of sourceFolders) {
       if (folders.length >= MAX_FOLDERS) break;
       if (!folder || typeof folder !== "object") continue;
@@ -199,14 +300,16 @@
         name,
         parentId: typeof folder.parentId === "string" && folder.parentId ? safeId(folder.parentId, 100) || null : null,
         order: Number.isFinite(folder.order) ? folder.order : folders.length + 1,
-        createdAt: Number.isFinite(folder.createdAt) ? folder.createdAt : now(),
+        createdAt: Number.isFinite(folder.createdAt) ? folder.createdAt : ts,
       });
+      folderMap.set(id, folders[folders.length - 1]);
     }
     if (folders.length === 0) {
-      const ts = now();
       for (const folder of DEFAULT_FOLDERS) {
-        folders.push({ ...folder, createdAt: ts });
+        const item = { ...folder, createdAt: ts };
+        folders.push(item);
         ids.add(folder.id);
+        folderMap.set(folder.id, item);
       }
     }
     // Clear dangling parents and cycles.
@@ -215,24 +318,26 @@
     }
     for (const folder of folders) {
       const seen = new Set([folder.id]);
-      let current = folder.parentId ? folderById(folders, folder.parentId) : null;
+      let current = folder.parentId ? folderMap.get(folder.parentId) || null : null;
       while (current) {
         if (seen.has(current.id)) {
           folder.parentId = null;
           break;
         }
         seen.add(current.id);
-        current = current.parentId ? folderById(folders, current.parentId) : null;
+        current = current.parentId ? folderMap.get(current.parentId) || null : null;
       }
     }
     const channels = {};
     const rawChannels = base.channels && typeof base.channels === "object" ? Object.values(base.channels) : [];
+    let channelCount = 0;
     for (const channel of rawChannels) {
-      if (Object.keys(channels).length >= MAX_CHANNELS) break;
+      if (channelCount >= MAX_CHANNELS) break;
       if (!channel || typeof channel !== "object") continue;
       const id = safeId(channel.id, 160);
       const name = cleanName(channel.name, 100);
       if (!id || !name || channels[id]) continue;
+      channelCount += 1;
       const folderId = typeof channel.folderId === "string" && ids.has(channel.folderId) ? channel.folderId : null;
       channels[id] = {
         id,
@@ -244,8 +349,8 @@
         locked: Boolean(channel.locked),
         source: ["rule", "ai", "manual", "none"].includes(channel.source) ? channel.source : folderId ? "rule" : "none",
         subscribed: channel.subscribed !== false,
-        addedAt: Number.isFinite(channel.addedAt) ? channel.addedAt : now(),
-        updatedAt: Number.isFinite(channel.updatedAt) ? channel.updatedAt : now(),
+        addedAt: Number.isFinite(channel.addedAt) ? channel.addedAt : ts,
+        updatedAt: Number.isFinite(channel.updatedAt) ? channel.updatedAt : ts,
       };
     }
     return {
@@ -258,13 +363,13 @@
 
   function syncChannels(state, observedRaw) {
     const observed = sanitizeObservedChannels(observedRaw);
-    if (observed.length === 0) return { state: clone(state), added: 0, updated: 0 };
-    const next = clone(state);
+    if (observed.length === 0) return { state, added: 0, updated: 0 };
     let added = 0;
     let updated = 0;
     const ts = now();
+    let nextChannels = null;
     for (const item of observed) {
-      const existing = next.channels[item.id];
+      const existing = state.channels[item.id];
       if (existing) {
         if (
           existing.name !== item.name ||
@@ -273,17 +378,22 @@
           existing.href !== item.href ||
           existing.subscribed !== true
         ) {
-          existing.name = item.name;
-          existing.handle = item.handle;
-          existing.avatar = item.avatar;
-          existing.href = item.href;
-          existing.subscribed = true;
-          existing.updatedAt = ts;
+          if (!nextChannels) nextChannels = { ...state.channels };
+          nextChannels[item.id] = {
+            ...existing,
+            name: item.name,
+            handle: item.handle,
+            avatar: item.avatar,
+            href: item.href,
+            subscribed: true,
+            updatedAt: ts,
+          };
           updated += 1;
         }
       } else {
         const folderId = classifyChannel(item);
-        next.channels[item.id] = {
+        if (!nextChannels) nextChannels = { ...state.channels };
+        nextChannels[item.id] = {
           ...item,
           folderId,
           locked: false,
@@ -295,7 +405,8 @@
         added += 1;
       }
     }
-    if (added || updated) next.updatedAt = ts;
+    if (!added && !updated) return { state, added: 0, updated: 0 };
+    const next = { ...state, channels: nextChannels, updatedAt: ts };
     return { state: next, added, updated };
   }
 
@@ -303,81 +414,95 @@
     let id;
     do {
       id = `f_${now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    } while (state.folders.some((f) => f.id === id));
+    } while (folderById(state.folders, id));
     return id;
   }
 
   function createFolder(state, name, parentId = null) {
-    const next = clone(state);
     const clean = cleanName(name, 40);
     if (!clean) return { ok: false, error: "文件夹名称不能为空" };
-    if (next.folders.length >= MAX_FOLDERS) return { ok: false, error: "文件夹数量已达上限" };
-    if (parentId && !folderById(next.folders, parentId)) return { ok: false, error: "父文件夹不存在" };
-    const siblings = next.folders.filter((f) => (f.parentId || null) === (parentId || null));
+    if (state.folders.length >= MAX_FOLDERS) return { ok: false, error: "文件夹数量已达上限" };
+    if (parentId && !folderById(state.folders, parentId)) return { ok: false, error: "父文件夹不存在" };
+    const siblings = childFolders(state.folders, parentId || null);
+    const ts = now();
     const folder = {
-      id: nextFolderId(next),
+      id: nextFolderId(state),
       name: clean,
       parentId: parentId || null,
       order: siblings.reduce((max, f) => Math.max(max, f.order ?? 0), 0) + 1,
-      createdAt: now(),
+      createdAt: ts,
     };
-    next.folders.push(folder);
-    next.updatedAt = now();
+    const next = { ...state, folders: [...state.folders, folder], updatedAt: ts };
     return { ok: true, state: next, folder };
   }
 
   function renameFolder(state, id, name) {
-    const next = clone(state);
-    const folder = folderById(next.folders, id);
+    const folder = folderById(state.folders, id);
     if (!folder) return { ok: false, error: "文件夹不存在" };
     const clean = cleanName(name, 40);
     if (!clean) return { ok: false, error: "文件夹名称不能为空" };
-    folder.name = clean;
-    next.updatedAt = now();
+    if (folder.name === clean) return { ok: true, state };
+    const next = {
+      ...state,
+      folders: state.folders.map((f) => (f.id === id ? { ...f, name: clean } : f)),
+      updatedAt: now(),
+    };
     return { ok: true, state: next };
   }
 
   function deleteFolder(state, id) {
-    const next = clone(state);
-    const target = folderById(next.folders, id);
+    const target = folderById(state.folders, id);
     if (!target) return { ok: false, error: "文件夹不存在" };
-    const removedIds = descendantFolderIds(next.folders, id);
+    const removedIds = descendantFolderIds(state.folders, id);
     const fallback = target.parentId || null;
     const ts = now();
+    let nextChannels = null;
     let moved = 0;
-    for (const channel of Object.values(next.channels)) {
+    for (const channel of Object.values(state.channels)) {
       if (channel.folderId && removedIds.has(channel.folderId)) {
-        channel.folderId = fallback;
-        channel.source = fallback ? "manual" : "none";
-        channel.updatedAt = ts;
+        if (!nextChannels) nextChannels = { ...state.channels };
+        nextChannels[channel.id] = { ...channel, folderId: fallback, source: fallback ? "manual" : "none", updatedAt: ts };
         moved += 1;
       }
     }
-    next.folders = next.folders.filter((f) => !removedIds.has(f.id));
-    next.updatedAt = ts;
+    const next = {
+      ...state,
+      folders: state.folders.filter((f) => !removedIds.has(f.id)),
+      channels: nextChannels || state.channels,
+      updatedAt: ts,
+    };
     return { ok: true, state: next, removedFolders: removedIds.size, movedChannels: moved };
   }
 
   function moveChannel(state, channelId, folderId) {
-    const next = clone(state);
-    const channel = next.channels[channelId];
+    const channel = state.channels[channelId];
     if (!channel) return { ok: false, error: "频道不存在" };
-    if (folderId && !folderById(next.folders, folderId)) return { ok: false, error: "目标文件夹不存在" };
-    channel.folderId = folderId || null;
-    channel.source = folderId ? "manual" : "none";
-    channel.updatedAt = now();
-    next.updatedAt = now();
+    if (folderId && !folderById(state.folders, folderId)) return { ok: false, error: "目标文件夹不存在" };
+    const targetFolderId = folderId || null;
+    const source = targetFolderId ? "manual" : "none";
+    if (channel.folderId === targetFolderId && channel.source === source) return { ok: true, state, unchanged: true };
+    const ts = now();
+    const next = {
+      ...state,
+      channels: { ...state.channels, [channelId]: { ...channel, folderId: targetFolderId, source, updatedAt: ts } },
+      updatedAt: ts,
+    };
     return { ok: true, state: next };
   }
 
   function setLock(state, channelId, locked) {
-    const next = clone(state);
-    const channel = next.channels[channelId];
+    const channel = state.channels[channelId];
     if (!channel) return { ok: false, error: "频道不存在" };
-    channel.locked = Boolean(locked);
-    if (channel.locked && (channel.source === "rule" || channel.source === "ai" || channel.source === "none")) channel.source = "manual";
-    channel.updatedAt = now();
-    next.updatedAt = now();
+    const isLocked = Boolean(locked);
+    const source =
+      isLocked && (channel.source === "rule" || channel.source === "ai" || channel.source === "none") ? "manual" : channel.source;
+    if (channel.locked === isLocked && channel.source === source) return { ok: true, state, unchanged: true };
+    const ts = now();
+    const next = {
+      ...state,
+      channels: { ...state.channels, [channelId]: { ...channel, locked: isLocked, source, updatedAt: ts } },
+      updatedAt: ts,
+    };
     return { ok: true, state: next };
   }
 
@@ -445,6 +570,7 @@
     const candidates = Object.values(state.channels)
       .filter((c) => !c.folderId && !c.locked)
       .map((c) => c.id);
+    const folderIndex = getFolderIndex(state.folders);
     return {
       format: "tubenest/ai-task",
       version: 1,
@@ -455,7 +581,7 @@
         id: folder.id,
         name: folder.name,
         parentId: folder.parentId || null,
-        path: folderPathNames(state.folders, folder.id).join(" / "),
+        path: folderIndex.pathText.get(folder.id) || folder.name,
       })),
       candidates,
       channels: Object.values(state.channels).map((channel) => ({
@@ -463,7 +589,7 @@
         name: channel.name,
         handle: channel.handle || "",
         folderId: channel.folderId || null,
-        folderPath: channel.folderId ? folderPathNames(state.folders, channel.folderId).join(" / ") : null,
+        folderPath: channel.folderId ? folderIndex.pathText.get(channel.folderId) || null : null,
         locked: Boolean(channel.locked),
       })),
       planFormat: {
@@ -562,33 +688,44 @@
   function applyPlan(state, rawPlan) {
     const validated = validatePlan(state, rawPlan);
     if (!validated.ok) return validated;
-    const next = clone(state);
+    const nextFolders = state.folders.slice();
+    let nextChannels = null;
     const idMap = new Map();
     const ts = now();
-    let order = next.folders.reduce((max, f) => Math.max(max, f.order ?? 0), 0);
+    let order = nextFolders.reduce((max, f) => Math.max(max, f.order ?? 0), 0);
+    const usedIds = new Set(nextFolders.map((f) => f.id));
+    const allocId = () => {
+      let candidate;
+      do {
+        candidate = `f_${ts.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      } while (usedIds.has(candidate));
+      usedIds.add(candidate);
+      return candidate;
+    };
     for (const folder of validated.plan.newFolders) {
-      idMap.set(folder.tempId, nextFolderId(next));
+      idMap.set(folder.tempId, allocId());
     }
     for (const folder of validated.plan.newFolders) {
       const id = idMap.get(folder.tempId);
       const parentId = folder.parentId ? idMap.get(folder.parentId) || folder.parentId : null;
-      next.folders.push({ id, name: folder.name, parentId: parentId || null, order: ++order, createdAt: ts });
+      nextFolders.push({ id, name: folder.name, parentId: parentId || null, order: ++order, createdAt: ts });
     }
+    const folderIds = new Set(nextFolders.map((f) => f.id));
     let applied = 0;
     for (const assignment of validated.plan.assignments) {
-      const channel = next.channels[assignment.channelId];
+      const channel = state.channels[assignment.channelId];
       if (!channel || channel.locked) continue;
       const targetId = assignment.folderId === null ? null : idMap.get(assignment.folderId) || assignment.folderId;
-      if (targetId && !folderById(next.folders, targetId)) continue;
-      channel.folderId = targetId;
-      channel.source = targetId ? "ai" : "none";
-      channel.updatedAt = ts;
+      if (targetId && !folderIds.has(targetId)) continue;
+      if (channel.folderId === targetId && channel.source === (targetId ? "ai" : "none")) continue;
+      if (!nextChannels) nextChannels = { ...state.channels };
+      nextChannels[assignment.channelId] = { ...channel, folderId: targetId, source: targetId ? "ai" : "none", updatedAt: ts };
       applied += 1;
     }
-    next.updatedAt = ts;
+    const next = { ...state, folders: nextFolders, channels: nextChannels || state.channels, updatedAt: ts };
     return {
       ok: true,
-      state: normalizeState(next),
+      state: next,
       applied,
       createdFolders: validated.plan.newFolders.length,
       skippedLocked: validated.skippedLocked,
@@ -633,6 +770,9 @@
     descendantFolderIds,
     channelsInFolder,
     folderCount,
+    getFolderIndex,
+    getLibraryIndex,
+    folderPathText,
     createFolder,
     renameFolder,
     deleteFolder,

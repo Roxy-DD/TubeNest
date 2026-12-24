@@ -41,9 +41,16 @@
     user: ["M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z", "M4 21a8 8 0 0 1 16 0"],
   };
 
+  const ICON_HTML_CACHE = new Map();
   function icon(name, size = 20) {
-    const paths = (ICON_PATHS[name] || []).map((d) => `<path d="${d}"/>`).join("");
-    return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+    const key = `${name}:${size}`;
+    let html = ICON_HTML_CACHE.get(key);
+    if (!html) {
+      const paths = (ICON_PATHS[name] || []).map((d) => `<path d="${d}"/>`).join("");
+      html = `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+      ICON_HTML_CACHE.set(key, html);
+    }
+    return html;
   }
 
   function esc(value) {
@@ -117,6 +124,15 @@
     toastUndo: false,
   };
   let toastTimer = null;
+  let searchTimer = null;
+  const collator = new Intl.Collator("zh-CN");
+  const haystackCache = new WeakMap();
+  let lastRenderedIdsKey = null;
+  let lastRenderedRefs = [];
+  const VIRTUAL_THRESHOLD = 240;
+  const VIRTUAL_BUCKET = 60;
+  const VIRTUAL_OVERSCAN = 24;
+  const virtualView = { active: false, list: [], start: -1, end: -1, rowHeight: 0, scrollerBound: false };
 
   function currentTheme() {
     return document.documentElement.dataset.theme || "light";
@@ -142,7 +158,9 @@
   }
 
   function avatarMarkup(channel, cls = "channel-avatar") {
-    if (channel.avatar) return `<span class="${cls}"><img src="${esc(channel.avatar)}" alt="" referrerpolicy="no-referrer"/></span>`;
+    if (channel.avatar) {
+      return `<span class="${cls}"><img src="${esc(channel.avatar)}" alt="" width="36" height="36" loading="lazy" decoding="async" referrerpolicy="no-referrer"/></span>`;
+    }
     return `<span class="${cls} avatar-fallback" aria-hidden="true">${icon("user", cls === "tn-pick-avatar" ? 16 : 18)}</span>`;
   }
 
@@ -158,27 +176,41 @@
     return out;
   }
 
+  function libIndex() {
+    return Core.getLibraryIndex(state);
+  }
+
+  function folderPath(folderId) {
+    return Core.folderPathText(state.folders, folderId) || "未分类";
+  }
+
+  function channelHaystack(channel) {
+    let cached = haystackCache.get(channel);
+    if (cached && cached.folderId === channel.folderId) return cached.text;
+    const path = channel.folderId ? folderPath(channel.folderId) : "未分类";
+    const text = `${channel.name} ${channel.handle || ""} ${path}`.toLocaleLowerCase("zh-CN");
+    haystackCache.set(channel, { folderId: channel.folderId, text });
+    return text;
+  }
+
   function visibleChannels() {
+    const index = libIndex();
     let list;
     if (ui.scope === "all") list = channelsArray();
-    else if (ui.scope === "inbox") list = channelsArray().filter((c) => !c.folderId);
-    else list = Core.channelsInFolder(state, ui.scope);
+    else if (ui.scope === "inbox") list = index.inbox.filter((c) => c.subscribed !== false);
+    else list = Core.channelsInFolder(state, ui.scope).filter((c) => c.subscribed !== false);
     if (ui.filter === "inbox") list = list.filter((c) => !c.folderId);
     if (ui.filter === "locked") list = list.filter((c) => c.locked);
     const query = ui.search.trim().toLocaleLowerCase("zh-CN");
-    if (query) {
-      list = list.filter((c) => {
-        const haystack = `${c.name} ${c.handle} ${c.folderId ? folderPath(c.folderId) : "未分类"}`.toLocaleLowerCase("zh-CN");
-        return haystack.includes(query);
-      });
-    }
+    if (query) list = list.filter((c) => channelHaystack(c).includes(query));
+    list = [...list];
     if (ui.scope === "all" && ui.filter === "all" && !query) {
-      list = [...list].sort((a, b) => {
-        if (!!a.folderId === !!b.folderId) return a.name.localeCompare(b.name, "zh-CN");
-        return a.folderId ? 1 : -1;
+      list.sort((a, b) => {
+        if (!!a.folderId !== !!b.folderId) return a.folderId ? 1 : -1;
+        return collator.compare(a.name, b.name);
       });
     } else {
-      list = [...list].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+      list.sort((a, b) => collator.compare(a.name, b.name));
     }
     return list;
   }
@@ -206,7 +238,9 @@
   }
 
   function renderFolderNode(folder, depth) {
-    const children = Core.childFolders(state.folders, folder.id);
+    const index = libIndex();
+    const fIndex = index.folderIndex;
+    const children = fIndex.children.get(folder.id) || [];
     const expanded = children.length > 0 && ui.expanded.has(folder.id);
     const active = ui.scope === folder.id;
     const chevron = children.length
@@ -214,29 +248,30 @@
       : `<span class="tree-chevron is-leaf" aria-hidden="true"></span>`;
     const nested = expanded ? `<div class="tree-children">${children.map((child) => renderFolderNode(child, depth + 1)).join("")}</div>` : "";
     return `
-      <div class="tree-node">
+      <div class="tree-node" data-tree-node="${esc(folder.id)}">
         <div class="folder-row ${active ? "is-active" : ""}" style="--depth:${depth}">
           ${chevron}
           <button type="button" class="folder-main" data-action="select-scope" data-scope="${esc(folder.id)}">
             <span class="folder-glyph">${icon(expanded ? "folderOpen" : "folder", 20)}</span>
             <span class="folder-name">${esc(folder.name)}</span>
-            <span class="folder-count">${Core.folderCount(state, folder.id)}</span>
+            <span class="folder-count">${index.counts.get(folder.id) || 0}</span>
           </button>
         </div>
         ${nested}
       </div>`;
   }
 
-  function renderSidebar() {
-    const inboxCount = channelsArray().filter((c) => !c.folderId).length;
+  function renderSidebarInner() {
+    const index = libIndex();
+    const inboxCount = index.inbox.length;
+    const totalCount = channelsArray().length;
     return `
-      <aside class="mgr-sidebar">
         <button type="button" class="mgr-ai-button" data-action="open-ai">
           ${icon("sparkles", 20)}<span>AI 整理</span><span class="mgr-ai-count">${inboxCount}</span>
         </button>
         <nav class="mgr-nav" aria-label="频道库">
           <button type="button" class="mgr-nav-item ${ui.scope === "all" ? "is-active" : ""}" data-action="select-scope" data-scope="all">
-            ${icon("subscriptions", 20)}<span>全部频道</span><span class="mgr-nav-count">${channelsArray().length}</span>
+            ${icon("subscriptions", 20)}<span>全部频道</span><span class="mgr-nav-count">${totalCount}</span>
           </button>
           <button type="button" class="mgr-nav-item ${ui.scope === "inbox" ? "is-active" : ""}" data-action="select-scope" data-scope="inbox">
             ${icon("inbox", 20)}<span>未分类</span><span class="mgr-nav-count ${inboxCount ? "has-items" : ""}">${inboxCount}</span>
@@ -246,8 +281,11 @@
           <span>文件夹</span>
           <button type="button" class="yt-icon-btn small" data-action="new-folder" title="新建文件夹" aria-label="新建文件夹">${icon("plus", 18)}</button>
         </div>
-        <div class="folder-tree mgr-tree">${Core.topFolders(state.folders).map((folder) => renderFolderNode(folder, 0)).join("")}</div>
-      </aside>`;
+        <div class="folder-tree mgr-tree">${Core.topFolders(state.folders).map((folder) => renderFolderNode(folder, 0)).join("")}</div>`;
+  }
+
+  function renderSidebar() {
+    return `<aside class="mgr-sidebar">${renderSidebarInner()}</aside>`;
   }
 
   function statusMeta(channel) {
@@ -264,7 +302,7 @@
     const path = folder ? folderPath(folder.id) : "未分类";
     const status = statusMeta(channel);
     return `
-      <div class="channel-row">
+      <div class="channel-row" data-row-id="${esc(channel.id)}">
         ${avatarMarkup(channel)}
         <div class="channel-copy">
           <div class="channel-name" title="${esc(channel.name)}">${esc(channel.name)}</div>
@@ -280,39 +318,39 @@
       </div>`;
   }
 
-  function renderChannelList(list = visibleChannels()) {
-    if (!list.length) {
-      let title = "没有匹配的频道";
-      let text = "换个关键词试试";
-      if (!channelsArray().length) {
-        title = "频道库为空";
-        text = "打开 YouTube 并启用 TubeNest 后会自动同步订阅";
-      } else if (ui.filter === "inbox" && !channelsArray().some((c) => !c.folderId)) {
-        title = "没有未分类频道";
-        text = "";
-      } else if (ui.filter === "locked" && !channelsArray().some((c) => c.locked)) {
-        title = "没有锁定的频道";
-        text = "";
-      }
-      return `<div class="list-empty"><span class="list-empty-icon">${icon(ui.filter === "inbox" ? "check" : "search", 24)}</span><strong>${title}</strong>${text ? `<span>${esc(text)}</span>` : ""}</div>`;
+  function emptyListMarkup() {
+    let title = "没有匹配的频道";
+    let text = "换个关键词试试";
+    if (!channelsArray().length) {
+      title = "频道库为空";
+      text = "打开 YouTube 并启用 TubeNest 后会自动同步订阅";
+    } else if (ui.filter === "inbox" && !channelsArray().some((c) => !c.folderId)) {
+      title = "没有未分类频道";
+      text = "";
+    } else if (ui.filter === "locked" && !channelsArray().some((c) => c.locked)) {
+      title = "没有锁定的频道";
+      text = "";
     }
+    return `<div class="list-empty"><span class="list-empty-icon">${icon(ui.filter === "inbox" ? "check" : "search", 24)}</span><strong>${title}</strong>${text ? `<span>${esc(text)}</span>` : ""}</div>`;
+  }
+
+  function renderChannelList(list = visibleChannels()) {
+    if (!list.length) return emptyListMarkup();
     return list.map(renderChannelRow).join("");
   }
 
   function renderContent() {
     const scope = ui.scope;
-    const isAll = scope === "all";
-    const isInbox = scope === "inbox";
     const folder = Core.folderById(state.folders, scope);
     const children = folder ? Core.childFolders(state.folders, folder.id) : [];
-    const title = isAll ? "全部频道" : isInbox ? "未分类" : folder?.name || "全部频道";
+    const title = scope === "all" ? "全部频道" : scope === "inbox" ? "未分类" : folder?.name || "全部频道";
     const visible = visibleChannels();
     const subfolders = children.length
       ? `<div class="subfolder-strip">${children
           .map(
             (child) => `
               <button type="button" class="subfolder-chip" data-action="select-scope" data-scope="${esc(child.id)}">
-                ${icon("folder", 18)}<span>${esc(child.name)}</span><span class="subfolder-count">${Core.folderCount(state, child.id)}</span>
+                ${icon("folder", 18)}<span>${esc(child.name)}</span><span class="subfolder-count">${libIndex().counts.get(child.id) || 0}</span>
               </button>`,
           )
           .join("")}</div>`
@@ -323,11 +361,8 @@
            <button type="button" class="mgr-text-btn is-danger" data-action="delete-folder" data-id="${esc(folder.id)}">${icon("trash", 16)}<span>删除</span></button>
          </div>`
       : "";
-    return `
-      <div class="mgr-page-head">
-        <div class="mgr-page-title"><h1>${esc(title)}</h1><span id="list-count" class="mgr-count">${visible.length} 个频道</span></div>
-        ${folderActions}
-      </div>
+    const html = `
+      <div class="mgr-page-head"><div class="mgr-page-title"><h1>${esc(title)}</h1><span id="list-count" class="mgr-count">${visible.length} 个频道</span></div>${folderActions}</div>
       ${subfolders}
       <div class="mgr-toolbar">
         <div class="filter-tabs" role="group" aria-label="筛选频道">
@@ -340,6 +375,10 @@
         <div class="channel-table-head"><span></span><span>频道</span><span>文件夹</span><span>来源</span><span></span></div>
         <div id="channel-list" class="channel-list">${renderChannelList(visible)}</div>
       </section>`;
+    lastRenderedIdsKey = visible.map((c) => c.id).join("\u0001");
+    lastRenderedRefs = visible.slice();
+    resetVirtualTracking();
+    return html;
   }
 
   function render() {
@@ -354,12 +393,159 @@
           </section>
         </div>
       </div>`;
+    bindListScroller();
     renderModal();
   }
 
   function renderMainContentOnly() {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
     const content = document.getElementById("mgr-content");
-    if (content) content.innerHTML = renderContent();
+    if (content) {
+      content.innerHTML = renderContent();
+      content.scrollTop = 0;
+      bindListScroller();
+    }
+  }
+
+  function resetVirtualTracking() {
+    virtualView.active = false;
+    virtualView.list = [];
+    virtualView.start = -1;
+    virtualView.end = -1;
+    virtualView.rowHeight = 0;
+  }
+
+  function computeWindowSlice(list, scrollTop, listTop, viewportHeight, rowHeight) {
+    const step = Math.max(24, VIRTUAL_BUCKET);
+    const total = list.length;
+    const firstVisible = Math.max(0, Math.floor((scrollTop - listTop) / rowHeight));
+    const visibleCount = Math.max(1, Math.ceil(viewportHeight / rowHeight));
+    const bucket = Math.floor(firstVisible / step) * step;
+    const start = Math.max(0, bucket - VIRTUAL_OVERSCAN);
+    const end = Math.min(total, bucket + step + Math.max(visibleCount, 40) + VIRTUAL_OVERSCAN);
+    return { start, end };
+  }
+
+  function bindListScroller() {
+    const scroller = document.getElementById("mgr-content");
+    if (!scroller || scroller.dataset.tnScrollBound === "1") return;
+    scroller.dataset.tnScrollBound = "1";
+    scroller.addEventListener(
+      "scroll",
+      () => {
+        if (!virtualView.active || virtualView.raf) return;
+        virtualView.raf = requestAnimationFrame(() => {
+          virtualView.raf = 0;
+          updateVirtualWindow();
+        });
+      },
+      { passive: true },
+    );
+  }
+
+  function updateVirtualWindow() {
+    if (!virtualView.active) return;
+    const scroller = document.getElementById("mgr-content");
+    const container = document.getElementById("channel-list");
+    if (!scroller || !container) return;
+    const list = virtualView.list;
+    const rh = virtualView.rowHeight || 65;
+    const listTop = container.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const slice = computeWindowSlice(list, scroller.scrollTop, listTop, scroller.clientHeight || 600, rh);
+    if (slice.start === virtualView.start && slice.end === virtualView.end && container.dataset.vslice === `${slice.start}:${slice.end}`) return;
+    const sliceHtml =
+      `<div class="tn-vspacer" style="height:${Math.round(slice.start * rh)}px" aria-hidden="true"></div>` +
+      list.slice(slice.start, slice.end).map(renderChannelRow).join("") +
+      `<div class="tn-vspacer" style="height:${Math.round((list.length - slice.end) * rh)}px" aria-hidden="true"></div>`;
+    container.innerHTML = sliceHtml;
+    container.dataset.vslice = `${slice.start}:${slice.end}`;
+    virtualView.start = slice.start;
+    virtualView.end = slice.end;
+    lastRenderedIdsKey = list.map((c) => c.id).join("\u0001");
+    lastRenderedRefs = list.slice();
+  }
+
+  function updateChannelListDom({ force = false } = {}) {
+    const container = document.getElementById("channel-list");
+    const countEl = document.getElementById("list-count");
+    if (!container) {
+      renderMainContentOnly();
+      return;
+    }
+    const list = visibleChannels();
+    if (countEl) countEl.textContent = `${list.length} 个频道`;
+    document.querySelectorAll(".filter-tabs button").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.filter === ui.filter);
+    });
+    const idsKey = list.map((c) => c.id).join("\u0001");
+    if (list.length > VIRTUAL_THRESHOLD) {
+      const scroller = document.getElementById("mgr-content");
+      const changedStructure = idsKey !== lastRenderedIdsKey || !virtualView.active;
+      if (changedStructure || force) {
+        container.innerHTML = "";
+        container.dataset.vslice = "";
+        resetVirtualTracking();
+        virtualView.active = true;
+        virtualView.list = list;
+        virtualView.rowHeight = 65;
+        lastRenderedIdsKey = idsKey;
+        lastRenderedRefs = list.slice();
+        updateVirtualWindow();
+      } else {
+        virtualView.list = list;
+        updateVirtualWindow();
+      }
+      return;
+    }
+    resetVirtualTracking();
+    if (force || idsKey !== lastRenderedIdsKey) {
+      container.innerHTML = renderChannelList(list);
+    } else {
+      const children = container.children;
+      for (let i = 0; i < list.length && i < children.length; i++) {
+        if (list[i] !== lastRenderedRefs[i] || children[i]?.dataset?.rowId !== list[i].id) {
+          children[i].outerHTML = renderChannelRow(list[i]);
+        }
+      }
+    }
+    lastRenderedIdsKey = idsKey;
+    lastRenderedRefs = list.slice();
+  }
+
+  function updateSidebar() {
+    const aside = document.querySelector(".mgr-sidebar");
+    if (!aside) return;
+    const scrollTop = aside.scrollTop;
+    aside.innerHTML = renderSidebarInner();
+    aside.scrollTop = scrollTop;
+  }
+
+  function refreshLibraryView({ fullContent = false, immediate = false } = {}) {
+    if (fullContent || !document.querySelector(".mgr-sidebar") || !document.getElementById("mgr-content")) {
+      render();
+      return;
+    }
+    updateSidebar();
+    updateChannelListDom();
+  }
+
+  let flushScheduled = false;
+  let pendingFullContent = false;
+  function scheduleLibraryRefresh(fullContent = false) {
+    pendingFullContent = pendingFullContent || fullContent;
+    if (flushScheduled) return;
+    flushScheduled = true;
+    const flush = () => {
+      flushScheduled = false;
+      const needFull = pendingFullContent;
+      pendingFullContent = false;
+      refreshLibraryView({ fullContent: needFull });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(flush);
+    else setTimeout(flush, 0);
   }
 
   /* ------------------------------------------------------------------ */
@@ -739,7 +925,8 @@
     }
     if (action === "toggle-theme") {
       applyTheme(currentTheme() === "dark" ? "light" : "dark");
-      render();
+      const themeBtn = document.querySelector('[data-action="toggle-theme"]');
+      if (themeBtn) themeBtn.innerHTML = icon(currentTheme() === "dark" ? "sun" : "moon", 18);
       return;
     }
     if (action === "import") {
@@ -847,6 +1034,7 @@
       return;
     }
     if (action === "select-scope") {
+      const hadModal = Boolean(ui.modal);
       ui.scope = actionEl.dataset.scope || "all";
       ui.modal = null;
       if (ui.scope !== "all" && ui.scope !== "inbox") {
@@ -856,19 +1044,21 @@
           parent = Core.folderById(state.folders, parent)?.parentId;
         }
       }
-      render();
+      if (hadModal) renderModal();
+      updateSidebar();
+      renderMainContentOnly();
       return;
     }
     if (action === "toggle-folder") {
       const id = actionEl.dataset.folder;
       if (ui.expanded.has(id)) ui.expanded.delete(id);
       else ui.expanded.add(id);
-      render();
+      updateSidebar();
       return;
     }
     if (action === "set-filter") {
       ui.filter = actionEl.dataset.filter || "all";
-      renderMainContentOnly();
+      updateChannelListDom();
       return;
     }
     if (action === "move-channel") {
@@ -879,11 +1069,12 @@
     if (action === "toggle-lock") {
       const channel = state.channels[actionEl.dataset.channel];
       if (!channel) return;
-      const res = await send({ type: "setLock", channelId: channel.id, locked: !channel.locked });
+      const wasLocked = channel.locked;
+      const res = await send({ type: "setLock", channelId: channel.id, locked: !wasLocked });
       if (!res.ok) return showToast(res.error || "操作失败");
       state = res.state;
-      render();
-      showToast(channel.locked ? `已解除锁定「${channel.name}」` : `已锁定「${channel.name}」`);
+      refreshLibraryView();
+      showToast(wasLocked ? `已解除锁定「${channel.name}」` : `已锁定「${channel.name}」`);
       return;
     }
     if (action === "submit-folder") {
@@ -897,14 +1088,18 @@
         if (parentId) ui.expanded.add(parentId);
         ui.scope = res.folder.id;
         ui.modal = null;
-        render();
+        renderModal();
+        refreshLibraryView({ fullContent: true });
         showToast(`已新建「${res.folder.name}」`);
       } else {
-        const res = await send({ type: "renameFolder", id: actionEl.dataset.id, name });
+        const folderId = actionEl.dataset.id;
+        const res = await send({ type: "renameFolder", id: folderId, name });
         if (!res.ok) return showToast(res.error || "重命名失败");
         state = res.state;
         ui.modal = null;
-        render();
+        renderModal();
+        updateSidebar();
+        if (ui.scope === folderId) renderMainContentOnly();
         showToast("已重命名");
       }
       return;
@@ -918,7 +1113,8 @@
       state = res.state;
       ui.modal = null;
       ui.scope = fallback;
-      render();
+      renderModal();
+      refreshLibraryView({ fullContent: true });
       showToast(`已删除文件夹`, true);
       return;
     }
@@ -930,7 +1126,8 @@
       if (!res.ok) return showToast(res.error || "移动失败");
       state = res.state;
       ui.modal = null;
-      render();
+      renderModal();
+      refreshLibraryView();
       showToast(`已移动「${channel?.name || ""}」`);
       return;
     }
@@ -955,8 +1152,10 @@
       if (!res.ok) return showToast(res.error || "应用失败");
       state = res.state;
       ui.modal = null;
-      if (ui.scope === "inbox") ui.scope = "all";
-      render();
+      const scopeChanged = ui.scope === "inbox";
+      if (scopeChanged) ui.scope = "all";
+      renderModal();
+      refreshLibraryView({ fullContent: true });
       showToast(`已整理 ${res.applied} 个频道`, true);
       return;
     }
@@ -1009,7 +1208,18 @@
     const target = event.target;
     if (target instanceof HTMLInputElement && target.id === "channel-search") {
       ui.search = target.value;
-      renderMainContentOnly();
+      if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      if (!ui.search) {
+        updateChannelListDom();
+      } else {
+        searchTimer = setTimeout(() => {
+          searchTimer = null;
+          updateChannelListDom();
+        }, 120);
+      }
     }
   });
 
@@ -1041,8 +1251,8 @@
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local" || !changes[STATE_KEY]?.newValue) return;
-    state = Core.normalizeState(changes[STATE_KEY].newValue);
-    if (!ui.modal) render();
+    state = changes[STATE_KEY].newValue;
+    scheduleLibraryRefresh();
   });
 
   async function init() {
