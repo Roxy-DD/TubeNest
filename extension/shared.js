@@ -89,8 +89,38 @@
     };
   }
 
-  function classifyChannel(channel) {
+  const customRuleCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+  function compileCustomRules(customRules) {
+    if (!Array.isArray(customRules) || !customRules.length) return [];
+    if (customRuleCache) {
+      const cached = customRuleCache.get(customRules);
+      if (cached && cached.count === customRules.length) return cached.items;
+    }
+    const items = [];
+    for (const rule of customRules) {
+      if (!rule || !rule.folderId || !rule.keyword) continue;
+      const kw = String(rule.keyword).trim().toLowerCase();
+      if (kw) items.push({ kw, folderId: rule.folderId });
+    }
+    if (customRuleCache) customRuleCache.set(customRules, { count: customRules.length, items });
+    return items;
+  }
+
+  function matchCustomRules(haystack, customRules) {
+    const compiled = compileCustomRules(customRules);
+    if (!compiled.length) return null;
+    const lower = haystack.toLowerCase();
+    for (const rule of compiled) {
+      if (lower.includes(rule.kw)) return rule.folderId;
+    }
+    return null;
+  }
+
+  function classifyChannel(channel, customRules = null) {
     const haystack = `${channel?.name || ""} ${channel?.handle || ""}`;
+    const customMatch = matchCustomRules(haystack, customRules);
+    if (customMatch) return customMatch;
     for (const rule of RULES) {
       if (rule.re.test(haystack)) return rule.folderId;
     }
@@ -361,14 +391,19 @@
     };
   }
 
-  function syncChannels(state, observedRaw) {
+  function syncChannels(state, observedRaw, options = {}) {
     const observed = sanitizeObservedChannels(observedRaw);
-    if (observed.length === 0) return { state, added: 0, updated: 0 };
+    if (observed.length === 0) return { state, added: 0, updated: 0, unsubscribed: 0 };
+    const customRules = options.customRules || null;
+    const fullSync = Boolean(options.fullSync);
     let added = 0;
     let updated = 0;
+    let unsubscribed = 0;
     const ts = now();
+    const seenIds = new Set();
     let nextChannels = null;
     for (const item of observed) {
+      seenIds.add(item.id);
       const existing = state.channels[item.id];
       if (existing) {
         if (
@@ -391,7 +426,8 @@
           updated += 1;
         }
       } else {
-        const folderId = classifyChannel(item);
+        const candidateFolder = classifyChannel(item, customRules);
+        const folderId = candidateFolder && folderById(state.folders, candidateFolder) ? candidateFolder : null;
         if (!nextChannels) nextChannels = { ...state.channels };
         nextChannels[item.id] = {
           ...item,
@@ -405,9 +441,18 @@
         added += 1;
       }
     }
-    if (!added && !updated) return { state, added: 0, updated: 0 };
+    if (fullSync) {
+      for (const existing of Object.values(state.channels)) {
+        if (!seenIds.has(existing.id) && existing.subscribed !== false) {
+          if (!nextChannels) nextChannels = { ...state.channels };
+          nextChannels[existing.id] = { ...existing, subscribed: false, updatedAt: ts };
+          unsubscribed += 1;
+        }
+      }
+    }
+    if (!added && !updated && !unsubscribed) return { state, added: 0, updated: 0, unsubscribed: 0 };
     const next = { ...state, channels: nextChannels, updatedAt: ts };
-    return { state: next, added, updated };
+    return { state: next, added, updated, unsubscribed };
   }
 
   function nextFolderId(state) {
@@ -522,13 +567,13 @@
     return { ok: true, state: { ...state, channels: nextChannels, updatedAt: ts }, changed };
   }
 
-  function reapplyRules(state) {
+  function reapplyRules(state, customRules = null) {
     const ts = now();
     let nextChannels = null;
     let matched = 0;
     for (const channel of Object.values(state.channels)) {
-      if (channel.locked || channel.folderId) continue;
-      const folderId = classifyChannel(channel);
+      if (channel.locked || channel.folderId || channel.subscribed === false) continue;
+      const folderId = classifyChannel(channel, customRules);
       if (!folderId || !folderById(state.folders, folderId)) continue;
       if (!nextChannels) nextChannels = { ...state.channels };
       nextChannels[channel.id] = { ...channel, folderId, source: "rule", updatedAt: ts };

@@ -1,0 +1,68 @@
+# TubeNest · YouTube Subscription Folders
+
+[中文文档](README.md) · **English**
+
+[![CI & Release](https://github.com/Roxy-DD/TubeNest/actions/workflows/ci.yml/badge.svg)](https://github.com/Roxy-DD/TubeNest/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Roxy-DD/TubeNest)](https://github.com/Roxy-DD/TubeNest/releases/latest)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)](extension/manifest.json)
+
+**TubeNest** is a **zero-build, local-first** Chrome / Edge Manifest V3 extension that transforms YouTube's native sidebar into nested subscription folders. It supports instant sidebar search, drag-and-drop & batch organization, custom keyword rules, dual-mode AI sorting (OpenAI-compatible API Key or local MCP server), multi-step undo, i18n (`zh-CN` / `en`), and JSON backup/restore.
+
+All subscriptions, folders, rules, settings, and API keys stay in `chrome.storage.local` on your device—nothing is sent to any TubeNest server.
+
+## Features
+
+- **Native YouTube Sidebar Integration**: Mounts directly inside `ytd-guide-renderer` (light & dark themes), auto-expands subscriptions, fills lazy-loaded avatars from `thumbnails` metadata, persists expand/collapse state, highlights the active channel, and provides instant filtering.
+- **Safe Hide & Restore**: Pressing `Escape` only closes modals (never hides the sidebar). Clicking `×` restores the native sidebar while showing a floating `TubeNest` pill to bring it right back.
+- **Quick Create & Searchable Move Dialog**: Filter folders inside the move dialog and create a new folder + move the channel in one step.
+- **Full Sync on `/feed/channels`**: Explicitly detect and mark unsubscribed channels without risking accidental deletion from partial lazy-loaded sidebar reads.
+- **Manager Power Tools**: Multi-select checkboxes (with Shift-range & Select All), drag-and-drop channels onto sidebar folders (single or multi-selected), batch move / lock / unlock / **AI Sort**, edit folder parent, source filters (`Rule / AI / Manual`), sorting (`Default / Name / Recently added`), clickable channel links, and keyboard shortcuts (`/` or `Ctrl+K`, `Enter` to submit).
+- **Custom Keyword Rules**: Add or remove your own keyword → folder rules and re-run them on unlocked unclassified channels anytime.
+- **Multi-step Undo Stack**: Up to 10 labeled undo steps with a persistent topbar Undo button.
+- **Dual-mode AI Sorting**:
+  - **Direct API Key**: OpenAI-compatible `/chat/completions` (including local Ollama), test connection before saving, Clear Key button, optional natural-language preference prompt, automatic chunking (60 channels/batch), and **grouped plan preview with per-item checkboxes**.
+  - **External AI via MCP**: Zero-dependency local Node stdio server + `127.0.0.1:3737` loopback bridge for Claude Code, Cursor, Windsurf, etc., with a post-apply banner and one-click undo.
+- **Internationalization (i18n)**: Chrome MV3 `_locales` (`zh_CN` & `en`) plus a live language switcher (`Auto / 中文 / EN`) in the Manager topbar.
+
+## Quick Start
+
+1. Download `tubenest-v<version>.zip` from [GitHub Releases](https://github.com/Roxy-DD/TubeNest/releases/latest) (or clone the repo and use `extension/`).
+2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder (or `extension/`).
+4. Visit `https://www.youtube.com/` — TubeNest activates automatically.
+
+> On Windows/macOS, Chrome & Edge block dragging non-store `.crx` files by policy. Please use **Load unpacked** for personal installs.
+
+## MCP Integration
+
+Add TubeNest to your AI IDE MCP configuration (the Manager's MCP tab generates this JSON with your saved path):
+
+```json
+{
+  "mcpServers": {
+    "tubenest": {
+      "command": "node",
+      "args": ["/path/to/TubeNest/mcp-server/server.mjs"]
+    }
+  }
+}
+```
+
+## Development
+
+Requires Node.js 22+:
+
+```bash
+npm run check      # Version parity + JS/MJS syntax checks
+npm test           # Unit tests (shared / background / mcp)
+npm run test:e2e   # Browser E2E against live youtube.com
+npm run test:all   # Run check + unit + e2e
+npm run bench      # Performance benchmark (174 / 1000 / 5000 channels)
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md) for guidelines and release history.
+
+## License
+
+[AGPL-3.0](LICENSE)

@@ -6,6 +6,7 @@
   const DISABLED_KEY = "tubenest:disabled";
   const STATE_KEY = "tubenest:state:v1";
   const EXPANDED_KEY = "tubenest:sidebar-expanded:v1";
+  const LOCALE_KEY = "tubenest-locale";
   const params = new URLSearchParams(location.search);
   if (params.has("tubenest")) {
     sessionStorage.removeItem("tubenest:enabled");
@@ -17,6 +18,8 @@
   if (document.getElementById("tubenest-panel")) return;
 
   const Core = globalThis.TubeNestCore;
+  const I18n = globalThis.TubeNestI18n;
+  const t = (key, vars) => (I18n ? I18n.t(key, vars) : key);
   if (!Core) return;
 
   const state = {
@@ -252,14 +255,17 @@
     return h("span", { class: "tn-avatar tn-avatar-fallback", "aria-hidden": "true" }, icon("user", 16));
   }
 
+  let activeChannelPathCache = "";
+
   function currentChannelPath() {
     const raw = location.pathname.replace(/\/+$/, "");
-    return /^\/(@[^/?#]+|channel\/UC[\w-]+)/.test(raw) ? raw.match(/^\/(@[^/?#]+|channel\/UC[\w-]+)/)[0] : "";
+    const match = /^\/(@[^/?#]+|channel\/UC[\w-]+)/.exec(raw);
+    return match ? match[0] : "";
   }
 
   function renderChannel(channel, depth = null) {
     const depthStyle = depth !== null ? `--depth:${depth}` : "";
-    const isCurrent = currentChannelPath() === channel.href;
+    const isCurrent = activeChannelPathCache === channel.href;
     const sig = `${channel.name}\u0000${channel.href}\u0000${channel.avatar || ""}\u0000${channel.locked ? 1 : 0}\u0000${isCurrent ? 1 : 0}\u0000${depthStyle}`;
     const cached = channelRowCache.get(channel.id);
     if (cached && cached.sig === sig) return cached.el;
@@ -406,30 +412,30 @@
     const topNav = h(
       "nav",
       { class: "tn-nav" },
-      navItem("/", "home", "首页"),
-      navItem("/shorts", "shorts", "Shorts"),
-      navItem("/feed/subscriptions", "subscriptions", "订阅"),
+      navItem("/", "home", t("navHome")),
+      navItem("/shorts", "shorts", t("navShorts")),
+      navItem("/feed/subscriptions", "subscriptions", t("navSubs")),
     );
     const divider1 = h("div", { class: "tn-divider" });
     const head = h(
       "div",
       { class: "tn-head" },
-      h("span", { class: "tn-title", text: "订阅文件夹" }),
+      h("span", { class: "tn-title", text: t("sidebarTitle") }),
       h(
         "div",
         { class: "tn-head-actions" },
-        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "refresh", title: "重新扫描", "aria-label": "重新扫描" }, icon("refresh", 18)),
-        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "open-manager", title: "打开整理中心", "aria-label": "打开整理中心" }, icon("openInNew", 18)),
-        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "restore", title: "恢复原生侧边栏", "aria-label": "恢复原生侧边栏" }, icon("x", 18)),
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "refresh", title: location.pathname.startsWith("/feed/channels") ? t("fullSync") : t("refresh"), "aria-label": t("refresh") }, icon("refresh", 18)),
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "open-manager", title: t("openManager"), "aria-label": t("openManager") }, icon("openInNew", 18)),
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "restore", title: t("restoreNative"), "aria-label": t("restoreNative") }, icon("x", 18)),
       ),
     );
     const searchInput = h("input", {
       type: "search",
       class: "tn-sidebar-search-input",
-      placeholder: "筛选订阅频道…",
+      placeholder: t("searchSidebarPlaceholder"),
       autocomplete: "off",
       spellcheck: "false",
-      "aria-label": "筛选订阅频道",
+      "aria-label": t("searchSidebarAria"),
     });
     searchInput.addEventListener("input", () => {
       state.search = searchInput.value;
@@ -437,21 +443,21 @@
     });
     const searchWrap = h("div", { class: "tn-sidebar-search" }, icon("search", 15), searchInput);
     const totalCountEl = h("span", { class: "tn-count" });
-    const allBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "expand-all", title: "点击展开或折叠全部文件夹" }, icon("layers", 20), h("span", { class: "tn-scope-name", text: "全部订阅" }), totalCountEl);
+    const allBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "expand-all", title: t("allSubscriptionsTitle") }, icon("layers", 20), h("span", { class: "tn-scope-name", text: t("allSubscriptions") }), totalCountEl);
     const inboxCountEl = h("span", { class: "tn-count" });
-    const inboxBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "toggle-inbox" }, icon("inbox", 20), h("span", { class: "tn-scope-name", text: "未分类" }), inboxCountEl);
+    const inboxBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "toggle-inbox" }, icon("inbox", 20), h("span", { class: "tn-scope-name", text: t("unclassified") }), inboxCountEl);
     const inboxList = h("div", { class: "tn-inbox-list" });
     const searchResults = h("div", { class: "tn-inbox-list tn-search-results" });
     const tree = h("div", { class: "tn-tree" });
-    const empty = h("div", { class: "tn-empty", text: "未检测到订阅频道" });
+    const empty = h("div", { class: "tn-empty", text: t("emptySubs") });
     const divider2 = h("div", { class: "tn-divider" });
     const bottomNav = h(
       "nav",
       { class: "tn-nav" },
-      navItem("/feed/you", "user", "您"),
-      navItem("/feed/history", "clock", "历史记录"),
-      navItem("/playlist?list=WL", "playSquare", "稍后观看"),
-      navItem("/playlist?list=LL", "thumbsUp", "赞过的视频"),
+      navItem("/feed/you", "user", t("navYou")),
+      navItem("/feed/history", "clock", t("navHistory")),
+      navItem("/playlist?list=WL", "playSquare", t("navWatchLater")),
+      navItem("/playlist?list=LL", "thumbsUp", t("navLiked")),
     );
     panelDom = {
       shell: panel,
@@ -473,6 +479,7 @@
     const panel = document.getElementById("tubenest-panel");
     if (!panel) return;
     ensurePanelShell(panel);
+    activeChannelPathCache = currentChannelPath();
     const libIndex = Core.getLibraryIndex(state.library);
     const channels = [];
     for (const c of Object.values(state.library.channels)) {
@@ -614,7 +621,7 @@
       const input = h("input", {
         type: "search",
         class: "tn-modal-search-input",
-        placeholder: "搜索文件夹…",
+        placeholder: t("searchFolders"),
         value: state.moveSearch,
         autocomplete: "off",
       });
@@ -630,18 +637,49 @@
       });
       searchNode = h("div", { class: "tn-modal-search" }, icon("search", 15), input);
     }
+    const quickInput = h("input", {
+      type: "text",
+      class: "tn-quick-folder-input",
+      placeholder: t("quickCreatePlaceholder"),
+      maxlength: "40",
+      autocomplete: "off",
+    });
+    const quickBtn = h("button", { type: "button", class: "tn-quick-folder-btn", text: t("createAndMove") });
+    const doQuickCreate = async () => {
+      const name = quickInput.value.trim();
+      if (!name || !state.moveChannelId) return;
+      const channelId = state.moveChannelId;
+      const created = await send({ type: "createFolder", name, parentId: null });
+      if (!created.ok || !created.folder) return;
+      const moved = await send({ type: "moveChannel", channelId, folderId: created.folder.id });
+      if (moved.ok && moved.state) {
+        state.expanded.add(created.folder.id);
+        saveExpandedState();
+        closeMoveDialog();
+        applyLibrary(moved.state, { immediate: true });
+      }
+    };
+    quickBtn.addEventListener("click", doQuickCreate);
+    quickInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        doQuickCreate();
+      }
+    });
+    const quickCreateRow = h("div", { class: "tn-quick-folder" }, quickInput, quickBtn);
     const modal = h(
       "div",
-      { class: "tn-modal", role: "dialog", "aria-modal": "true", "aria-label": "移动到文件夹" },
+      { class: "tn-modal", role: "dialog", "aria-modal": "true", "aria-label": t("moveToFolder") },
       h(
         "div",
         { class: "tn-modal-head" },
-        h("span", { class: "tn-modal-title", text: "移动到文件夹" }),
-        h("button", { type: "button", class: "tn-icon-btn", "data-tn-modal-close": "", title: "关闭", "aria-label": "关闭" }, icon("x", 18)),
+        h("span", { class: "tn-modal-title", text: t("moveToFolder") }),
+        h("button", { type: "button", class: "tn-icon-btn", "data-tn-modal-close": "", title: t("close"), "aria-label": t("close") }, icon("x", 18)),
       ),
       h("div", { class: "tn-modal-channel" }, avatarNode(channel), h("span", { class: "tn-modal-channel-name", text: channel.name, title: channel.name })),
       searchNode,
       list,
+      quickCreateRow,
     );
     const backdrop = h("div", { class: "tn-modal-backdrop", "data-tn-modal-backdrop": "" }, modal);
     root.replaceChildren(backdrop);
@@ -782,11 +820,18 @@
     if (expandedNow) await new Promise((resolve) => setTimeout(resolve, 650));
     ensureNativeObserver();
     let raw = extractFromGuide();
-    if (raw.length === 0 && location.pathname.startsWith("/feed/channels")) raw = extractFromChannelsPage();
+    let isChannelsPageFull = false;
+    if (location.pathname.startsWith("/feed/channels")) {
+      const fromPage = extractFromChannelsPage();
+      if (fromPage.length > 0 && (raw.length === 0 || forceSync)) {
+        raw = fromPage;
+        isChannelsPageFull = Boolean(forceSync);
+      }
+    }
     const observed = Core.sanitizeObservedChannels(raw);
     const signature = observed.map((c) => `${c.id}\t${c.name}\t${c.avatar}`).join("|");
     if (signature !== state.lastSignature || (forceSync && observed.length > 0)) {
-      const res = await send({ type: "syncChannels", channels: observed });
+      const res = await send({ type: "syncChannels", channels: observed, fullSync: isChannelsPageFull });
       if (res.ok && res.state) {
         state.lastSignature = signature;
         applyLibrary(res.state);
@@ -884,7 +929,7 @@
   }
 
   async function init() {
-    const [res] = await Promise.all([send({ type: "getState" }), loadExpandedState()]);
+    const [res] = await Promise.all([send({ type: "getState" }), loadExpandedState(), I18n ? I18n.syncFromStorage() : Promise.resolve()]);
     if (res.ok && res.state) state.library = res.state;
     ensureInitialExpanded();
     syncPanel();
@@ -905,8 +950,21 @@
   });
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !changes[STATE_KEY]?.newValue) return;
-    applyLibrary(changes[STATE_KEY].newValue);
+    if (areaName !== "local") return;
+    if (changes[LOCALE_KEY] && I18n) {
+      I18n.syncFromStorage().then(() => {
+        panelDom = null;
+        const panel = document.getElementById("tubenest-panel");
+        if (panel) {
+          ensurePanelShell(panel);
+          renderPanel();
+        }
+        if (state.moveChannelId) renderMoveDialog();
+      });
+    }
+    if (changes[STATE_KEY]?.newValue) {
+      applyLibrary(changes[STATE_KEY].newValue);
+    }
   });
 
   window.addEventListener("yt-navigate-finish", () => {

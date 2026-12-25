@@ -201,3 +201,23 @@ test("batchMoveChannels、batchSetLock 与 reapplyRules", () => {
   assert.equal(reapplied.state.channels["/@3blue1brown"].folderId, "science");
   assert.equal(reapplied.state.channels["/@3blue1brown"].source, "rule");
 });
+
+test("自定义关键词规则优先于内置规则，fullSync 标记已取关频道", () => {
+  let state = Core.createInitialState();
+  const customRules = [{ id: "r1", keyword: "mystery", folderId: "startups" }];
+  const synced = Core.syncChannels(
+    state,
+    [
+      { name: "Mystery Lab", href: "/@mystery" },
+      { name: "3Blue1Brown", href: "/@3blue1brown" },
+    ],
+    { customRules },
+  );
+  assert.equal(synced.state.channels["/@mystery"].folderId, "startups");
+  assert.equal(synced.state.channels["/@mystery"].source, "rule");
+
+  const full = Core.syncChannels(synced.state, [{ name: "3Blue1Brown", href: "/@3blue1brown" }], { fullSync: true });
+  assert.equal(full.unsubscribed, 1);
+  assert.equal(full.state.channels["/@mystery"].subscribed, false);
+  assert.equal(full.state.channels["/@3blue1brown"].subscribed, true);
+});

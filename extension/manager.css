@@ -1447,6 +1447,63 @@ html[data-theme="dark"] .mgr-support-wrap {
   text-decoration: none;
 }
 
+.is-drop-target {
+  outline: 2px dashed var(--blue) !important;
+  outline-offset: -2px;
+  background: var(--blue-soft) !important;
+}
+
+.tn-plan-group {
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.tn-plan-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tn-plan-group-head small {
+  margin-left: auto;
+  color: var(--text-2);
+}
+
+.tn-plan-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.tn-rule-add {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tn-rule-add input,
+.tn-rule-add select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.tn-lang-select {
+  padding: 0 8px;
+}
+
 .channel-avatar {
   width: 36px;
   height: 36px;

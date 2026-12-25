@@ -330,3 +330,50 @@ test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async (
   assert.equal(suggest.batches, 2);
   assert.equal(suggest.plan.assignments.length, 65);
 });
+
+test("自定义规则 CRUD 与 AI 偏好提示词注入", async () => {
+  let capturedPrompt = "";
+  const harness = createHarness(async (_url, options) => {
+    const body = JSON.parse(options.body);
+    capturedPrompt = body.messages[1].content;
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  format: "tubenest/plan",
+                  version: 1,
+                  newFolders: [],
+                  assignments: [{ channelId: "/@mychan", folderId: "ai" }],
+                }),
+              },
+            },
+          ],
+        });
+      },
+      async json() { return {}; },
+    };
+  });
+
+  const savedRules = await harness.send({
+    type: "saveCustomRules",
+    rules: [{ id: "r1", keyword: "customkw", folderId: "design" }],
+  });
+  assert.equal(savedRules.ok, true);
+  assert.equal(savedRules.rules.length, 1);
+  const fetched = await harness.send({ type: "getCustomRules" });
+  assert.equal(fetched.rules[0].keyword, "customkw");
+
+  await harness.send({ type: "syncChannels", channels: [{ name: "CustomKW Studio", href: "/@customkw" }, { name: "MyChan", href: "/@mychan" }] });
+  const getState = await harness.send({ type: "getState" });
+  assert.equal(getState.state.channels["/@customkw"].folderId, "design");
+
+  await harness.send({ type: "saveAiSettings", baseUrl: "https://preview.example/v1", model: "m1", apiKey: "sk-test" });
+  const res = await harness.send({ type: "aiSuggest", channelIds: ["/@mychan"], preference: "最多两层目录" });
+  assert.equal(res.ok, true);
+  assert.match(capturedPrompt, /最多两层目录/);
+});

@@ -1,6 +1,6 @@
 {
   "name": "tubenest",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "TubeNest YouTube 订阅嵌套文件夹 Chrome 扩展",
   "license": "AGPL-3.0-only",

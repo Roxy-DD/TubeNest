@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "TubeNest Subscription Folders",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Organize YouTube subscriptions into nested folders in the sidebar with rules, AI sorting, MCP integration, and JSON backup.",
+    "description": "Extension description"
+  }
+}

@@ -373,7 +373,7 @@ async function handleRpc(message) {
     sendRpcResponse(id, {
       protocolVersion: params?.protocolVersion || "2024-11-05",
       capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "tubenest", version: "1.4.0" },
+        serverInfo: { name: "tubenest", version: "1.5.0" },
       instructions: "TubeNest 读取和管理 YouTube 订阅文件夹。先调用 tubenest_get_candidates 获取候选频道和已有文件夹，再用 IDE 的模型生成 tubenest/plan，最后调用 tubenest_submit_plan 提交。",
     });
     return;

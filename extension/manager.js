@@ -4,6 +4,8 @@
   "use strict";
 
   const Core = globalThis.TubeNestCore;
+  const I18n = globalThis.TubeNestI18n;
+  const t = (key, vars) => (I18n ? I18n.t(key, vars) : key);
   const STATE_KEY = "tubenest:state:v1";
   const MCP_LAST_PLAN_KEY = "tubenest:mcp-last-plan:v1";
   const THEME_KEY = "tubenest-theme";
@@ -120,6 +122,7 @@
   }
 
   let state = null;
+  let customRules = [];
   let undoStatus = { count: 0, lastLabel: "" };
   let mcpLastPlan = null;
   let ui = {
@@ -234,8 +237,9 @@
 
   function renderTopbar() {
     const themeIcon = currentTheme() === "dark" ? "sun" : "moon";
+    const langPref = I18n ? I18n.getPreference() : "auto";
     const undoBtn = undoStatus.count
-      ? `<button type="button" class="mgr-text-btn" data-action="undo" title="撤销：${esc(undoStatus.lastLabel || "上一次操作")}（剩余 ${undoStatus.count} 步）" aria-label="撤销上一步操作">${icon("undo", 17)}<span>撤销</span></button>`
+      ? `<button type="button" class="mgr-text-btn" data-action="undo" title="${esc(t("undo"))}：${esc(undoStatus.lastLabel || "")}（${undoStatus.count}）" aria-label="${esc(t("undo"))}">${icon("undo", 17)}<span>${esc(t("undo"))}</span></button>`
       : "";
     return `
       <header class="mgr-topbar">
@@ -245,23 +249,28 @@
         </div>
         <label class="search-field mgr-search">
           ${icon("search", 18)}
-          <input id="channel-search" type="search" placeholder="搜索频道（/ 或 Ctrl+K）" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="搜索频道" />
+          <input id="channel-search" type="search" placeholder="${esc(t("searchPlaceholder"))}" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="${esc(t("searchAria"))}" />
         </label>
         <div class="mgr-topbar-actions">
           ${undoBtn}
+          <select id="lang-select" class="tn-sort-select tn-lang-select" title="${esc(t("langTitle"))}" aria-label="${esc(t("langTitle"))}">
+            <option value="auto" ${langPref === "auto" ? "selected" : ""}>${esc(t("langAuto"))}</option>
+            <option value="zh-CN" ${langPref === "zh-CN" ? "selected" : ""}>${esc(t("langZh"))}</option>
+            <option value="en" ${langPref === "en" ? "selected" : ""}>${esc(t("langEn"))}</option>
+          </select>
           ${
             supportHidden
               ? ""
               : `<span class="mgr-support-wrap">
-            <a class="mgr-support-btn" href="${SUPPORT_URL}" target="_blank" rel="noopener noreferrer" title="在爱发电支持 TubeNest 作者">${icon("heart", 17)}<span>支持作者</span></a>
-            <button type="button" class="mgr-support-close" data-action="dismiss-support" title="不再显示支持作者按钮" aria-label="关闭支持作者按钮">${icon("x", 13)}</button>
+            <a class="mgr-support-btn" href="${SUPPORT_URL}" target="_blank" rel="noopener noreferrer" title="${esc(t("supportAuthor"))}">${icon("heart", 17)}<span>${esc(t("supportAuthor"))}</span></a>
+            <button type="button" class="mgr-support-close" data-action="dismiss-support" title="${esc(t("close"))}" aria-label="${esc(t("close"))}">${icon("x", 13)}</button>
           </span>`
           }
-          <button type="button" class="mgr-text-btn" data-action="toggle-theme" title="切换明暗主题" aria-label="切换明暗主题">${icon(themeIcon, 18)}</button>
+          <button type="button" class="mgr-text-btn" data-action="toggle-theme" title="${esc(t("toggleTheme"))}" aria-label="${esc(t("toggleTheme"))}">${icon(themeIcon, 18)}</button>
           <button type="button" class="mgr-text-btn" data-action="open-mcp">${icon("mcp", 18)}<span>MCP</span></button>
-          <button type="button" class="mgr-text-btn" data-action="import">${icon("upload", 18)}<span>导入</span></button>
-          <button type="button" class="mgr-text-btn" data-action="export">${icon("download", 18)}<span>导出</span></button>
-          <button type="button" class="mgr-solid-btn" data-action="new-folder">${icon("plus", 18)}<span>新建文件夹</span></button>
+          <button type="button" class="mgr-text-btn" data-action="import">${icon("upload", 18)}<span>${esc(t("import"))}</span></button>
+          <button type="button" class="mgr-text-btn" data-action="export">${icon("download", 18)}<span>${esc(t("export"))}</span></button>
+          <button type="button" class="mgr-solid-btn" data-action="new-folder">${icon("plus", 18)}<span>${esc(t("newFolder"))}</span></button>
         </div>
       </header>`;
   }
@@ -273,12 +282,12 @@
     const expanded = children.length > 0 && ui.expanded.has(folder.id);
     const active = ui.scope === folder.id;
     const chevron = children.length
-      ? `<button type="button" class="tree-chevron" data-action="toggle-folder" data-folder="${esc(folder.id)}" aria-label="${expanded ? "折叠" : "展开"} ${esc(folder.name)}" aria-expanded="${expanded}">${icon(expanded ? "chevronDown" : "chevronRight", 16)}</button>`
+      ? `<button type="button" class="tree-chevron" data-action="toggle-folder" data-folder="${esc(folder.id)}" aria-label="${expanded ? esc(t("collapse")) : esc(t("expand"))} ${esc(folder.name)}" aria-expanded="${expanded}">${icon(expanded ? "chevronDown" : "chevronRight", 16)}</button>`
       : `<span class="tree-chevron is-leaf" aria-hidden="true"></span>`;
     const nested = expanded ? `<div class="tree-children">${children.map((child) => renderFolderNode(child, depth + 1)).join("")}</div>` : "";
     return `
       <div class="tree-node" data-tree-node="${esc(folder.id)}">
-        <div class="folder-row ${active ? "is-active" : ""}" style="--depth:${depth}">
+        <div class="folder-row ${active ? "is-active" : ""}" style="--depth:${depth}" data-drop-folder="${esc(folder.id)}">
           ${chevron}
           <button type="button" class="folder-main" data-action="select-scope" data-scope="${esc(folder.id)}">
             <span class="folder-glyph">${icon(expanded ? "folderOpen" : "folder", 20)}</span>
@@ -296,19 +305,19 @@
     const totalCount = channelsArray().length;
     return `
         <button type="button" class="mgr-ai-button" data-action="open-ai">
-          ${icon("sparkles", 20)}<span>AI 整理</span><span class="mgr-ai-count">${inboxCount}</span>
+          ${icon("sparkles", 20)}<span>${esc(t("aiOrganize"))}</span><span class="mgr-ai-count">${inboxCount}</span>
         </button>
         <nav class="mgr-nav" aria-label="频道库">
           <button type="button" class="mgr-nav-item ${ui.scope === "all" ? "is-active" : ""}" data-action="select-scope" data-scope="all">
-            ${icon("subscriptions", 20)}<span>全部频道</span><span class="mgr-nav-count">${totalCount}</span>
+            ${icon("subscriptions", 20)}<span>${esc(t("allChannels"))}</span><span class="mgr-nav-count">${totalCount}</span>
           </button>
-          <button type="button" class="mgr-nav-item ${ui.scope === "inbox" ? "is-active" : ""}" data-action="select-scope" data-scope="inbox">
-            ${icon("inbox", 20)}<span>未分类</span><span class="mgr-nav-count ${inboxCount ? "has-items" : ""}">${inboxCount}</span>
+          <button type="button" class="mgr-nav-item ${ui.scope === "inbox" ? "is-active" : ""}" data-action="select-scope" data-scope="inbox" data-drop-folder="">
+            ${icon("inbox", 20)}<span>${esc(t("unclassified"))}</span><span class="mgr-nav-count ${inboxCount ? "has-items" : ""}">${inboxCount}</span>
           </button>
         </nav>
         <div class="mgr-folder-heading">
-          <span>文件夹</span>
-          <button type="button" class="yt-icon-btn small" data-action="new-folder" title="新建文件夹" aria-label="新建文件夹">${icon("plus", 18)}</button>
+          <span>${esc(t("folders"))}</span>
+          <button type="button" class="yt-icon-btn small" data-action="new-folder" title="${esc(t("newFolder"))}" aria-label="${esc(t("newFolder"))}">${icon("plus", 18)}</button>
         </div>
         <div class="folder-tree mgr-tree">${Core.topFolders(state.folders).map((folder) => renderFolderNode(folder, 0)).join("")}</div>`;
   }
@@ -333,7 +342,7 @@
     const checked = ui.selected.has(channel.id);
     const channelUrl = `https://www.youtube.com${channel.href || channel.id}`;
     return `
-      <div class="channel-row ${checked ? "is-selected" : ""}" data-row-id="${esc(channel.id)}">
+      <div class="channel-row ${checked ? "is-selected" : ""}" data-row-id="${esc(channel.id)}" draggable="true">
         <label class="tn-check-cell" title="选择频道（Shift 连选）"><input type="checkbox" class="tn-row-check" data-action="toggle-select" data-channel="${esc(channel.id)}" ${checked ? "checked" : ""} aria-label="选择 ${esc(channel.name)}" /></label>
         <a class="tn-channel-avatar-link" href="${esc(channelUrl)}" target="_blank" rel="noopener noreferrer" title="在 YouTube 打开 ${esc(channel.name)}">${avatarMarkup(channel)}</a>
         <div class="channel-copy">
@@ -373,12 +382,13 @@
     if (!count) return "";
     return `
       <div class="tn-batch-bar" role="region" aria-label="批量操作">
-        <span class="tn-batch-count">已选 <strong>${count}</strong> 个频道</span>
+        <span class="tn-batch-count">${esc(t("batchSelected", { count }))}</span>
         <div class="tn-batch-actions">
-          <button type="button" class="mgr-text-btn" data-action="batch-move">${icon("folderMove", 16)}<span>移动到…</span></button>
-          <button type="button" class="mgr-text-btn" data-action="batch-lock">${icon("lock", 16)}<span>锁定</span></button>
-          <button type="button" class="mgr-text-btn" data-action="batch-unlock">${icon("lockOpen", 16)}<span>解锁</span></button>
-          <button type="button" class="mgr-text-btn" data-action="clear-selection">${icon("x", 16)}<span>取消</span></button>
+          <button type="button" class="mgr-text-btn" data-action="batch-move">${icon("folderMove", 16)}<span>${esc(t("batchMove"))}</span></button>
+          <button type="button" class="mgr-text-btn" data-action="batch-ai">${icon("sparkles", 16)}<span>${esc(t("batchAi"))}</span></button>
+          <button type="button" class="mgr-text-btn" data-action="batch-lock">${icon("lock", 16)}<span>${esc(t("batchLock"))}</span></button>
+          <button type="button" class="mgr-text-btn" data-action="batch-unlock">${icon("lockOpen", 16)}<span>${esc(t("batchUnlock"))}</span></button>
+          <button type="button" class="mgr-text-btn" data-action="clear-selection">${icon("x", 16)}<span>${esc(t("clearSelection"))}</span></button>
         </div>
       </div>`;
   }
@@ -387,10 +397,10 @@
     if (!mcpLastPlan) return "";
     return `
       <div class="tn-mcp-banner" role="status">
-        <span><strong>MCP 已应用分类方案</strong>：整理 ${mcpLastPlan.applied || 0} 个频道${mcpLastPlan.createdFolders ? `，新建 ${mcpLastPlan.createdFolders} 个文件夹` : ""}。</span>
+        <span><strong>${esc(t("mcpAppliedBanner", { applied: mcpLastPlan.applied || 0 }))}</strong></span>
         <div class="tn-mcp-banner-actions">
-          ${undoStatus.count ? `<button type="button" class="tn-banner-link" data-action="undo">撤销</button>` : ""}
-          <button type="button" class="tn-banner-link" data-action="dismiss-mcp-banner">知道了</button>
+          ${undoStatus.count ? `<button type="button" class="tn-banner-link" data-action="undo">${esc(t("undo"))}</button>` : ""}
+          <button type="button" class="tn-banner-link" data-action="dismiss-mcp-banner">${esc(t("mcpDismiss"))}</button>
         </div>
       </div>`;
   }
@@ -437,11 +447,12 @@
           <button type="button" class="${ui.filter === "manual" ? "is-active" : ""}" data-action="set-filter" data-filter="manual">人工</button>
         </div>
         <div class="mgr-toolbar-right">
-          <button type="button" class="mgr-text-btn" data-action="reapply-rules" title="对未分类且未锁定的频道重新运行本地关键词规则">规则分类</button>
+          <button type="button" class="mgr-text-btn" data-action="open-rules" title="${esc(t("rulesManage"))}">${esc(t("rulesManage"))}</button>
+          <button type="button" class="mgr-text-btn" data-action="reapply-rules" title="${esc(t("reapplyRules"))}">${esc(t("reapplyRules"))}</button>
           <select id="channel-sort" class="tn-sort-select" aria-label="排序方式">
-            <option value="default" ${ui.sort === "default" ? "selected" : ""}>默认排序</option>
-            <option value="name" ${ui.sort === "name" ? "selected" : ""}>按名称</option>
-            <option value="recent" ${ui.sort === "recent" ? "selected" : ""}>最近新增</option>
+            <option value="default" ${ui.sort === "default" ? "selected" : ""}>${esc(t("sortDefault"))}</option>
+            <option value="name" ${ui.sort === "name" ? "selected" : ""}>${esc(t("sortName"))}</option>
+            <option value="recent" ${ui.sort === "recent" ? "selected" : ""}>${esc(t("sortRecent"))}</option>
           </select>
         </div>
       </div>
@@ -665,27 +676,36 @@
     const summary = Core.summarizePlan(state, plan);
     if (!summary.ok) {
       return modalShell(
-        "分类方案",
+        t("planPreview"),
         `<div class="tn-modal-error">${esc(summary.error)}</div>`,
-        `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>`,
+        `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`,
       );
     }
     const newFolders = summary.newFolders.length
-      ? `<div class="tn-plan-section"><h3>新建文件夹</h3>${summary.newFolders.map((f) => `<div class="tn-plan-row">${icon("folder", 16)}<span>${esc(f.name)}</span><small>${esc(f.parent)}</small></div>`).join("")}</div>`
+      ? `<div class="tn-plan-section"><h3>${esc(t("planNewFolders"))}</h3>${summary.newFolders.map((f) => `<div class="tn-plan-row">${icon("folder", 16)}<span>${esc(f.name)}</span><small>${esc(f.parent)}</small></div>`).join("")}</div>`
       : "";
-    const assignments = summary.assignments.length
-      ? `<div class="tn-plan-section"><h3>频道归属</h3>${summary.assignments
+    const grouped = new Map();
+    for (const a of summary.assignments) {
+      if (!grouped.has(a.target)) grouped.set(a.target, []);
+      grouped.get(a.target).push(a);
+    }
+    const assignments = grouped.size
+      ? `<div class="tn-plan-section"><h3>${esc(t("planAssignments"))}</h3>${[...grouped.entries()]
           .map(
-            (a) => `<div class="tn-plan-row"><span class="tn-plan-channel">${esc(a.channelName)}</span>${icon("chevronRight", 14)}<span class="tn-plan-target">${esc(a.target)}</span></div>`,
+            ([target, items]) => `
+              <div class="tn-plan-group">
+                <div class="tn-plan-group-head">${icon("folder", 14)}<span>${esc(target)}</span><small>${items.length}</small></div>
+                ${items
+                  .map(
+                    (a) => `<label class="tn-plan-row tn-plan-check-row"><input type="checkbox" class="tn-plan-item-check" data-plan-channel="${esc(a.channelId)}" checked /><span class="tn-plan-channel">${esc(a.channelName)}</span></label>`,
+                  )
+                  .join("")}
+              </div>`,
           )
           .join("")}</div>`
       : "";
     const lockedNote = summary.skippedLocked ? `<div class="tn-plan-note">${summary.skippedLocked} 个已锁定频道不会被修改</div>` : "";
-    return modalShell(
-      "分类方案",
-      `${newFolders}${assignments}${lockedNote}`,
-      `${actionsHtml}`,
-    );
+    return modalShell(t("planPreview"), `${newFolders}${assignments}${lockedNote}`, `${actionsHtml}`);
   }
 
   function renderModal() {
@@ -718,6 +738,27 @@
         `<label class="tn-field"><span>名称</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name ?? folder?.name ?? "")}" autocomplete="off" /></label>
          <label class="tn-field"><span>父文件夹</span><select id="folder-parent-select"><option value="" ${!(m.parentId ?? folder?.parentId) ? "selected" : ""}>顶层</option>${options}</select></label>`,
         `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-filled-button" data-action="submit-folder" data-mode="rename" data-id="${esc(m.id)}">保存</button>`,
+      );
+    } else if (m.type === "rules") {
+      const folderOptions = flattenFolders()
+        .map(({ folder, depth }) => `<option value="${esc(folder.id)}">${"　".repeat(depth)}${esc(folder.name)}</option>`)
+        .join("");
+      const ruleRows = customRules.length
+        ? customRules
+            .map(
+              (r) => `<div class="tn-plan-row"><strong>${esc(r.keyword)}</strong>${icon("chevronRight", 14)}<span>${esc(folderPath(r.folderId))}</span><button type="button" class="mgr-text-btn is-danger" data-action="delete-rule" data-id="${esc(r.id)}">${icon("trash", 14)}</button></div>`,
+            )
+            .join("")
+        : `<p class="tn-plan-note">暂无自定义规则。添加关键词后，同步新订阅或点击「规则分类」时会优先匹配。</p>`;
+      html = modalShell(
+        t("rulesManage"),
+        `<div class="tn-rule-add">
+           <input id="rule-keyword-input" type="text" placeholder="关键词（如 python / rust）" maxlength="80" />
+           <select id="rule-folder-select">${folderOptions}</select>
+           <button type="button" class="yt-filled-button" data-action="add-rule">添加</button>
+         </div>
+         <div class="tn-plan-section">${ruleRows}</div>`,
+        `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`,
       );
     } else if (m.type === "batch-move") {
       const count = ui.selected.size;
@@ -871,10 +912,11 @@
           html = modalShell(
             "AI 整理",
             `${tabs}${notice}${error}
-             <div class="tn-ai-summary">${icon("sparkles", 22)}<div><strong>${inboxCount} 个未分类频道</strong><span>${esc(settings.model)} · ${esc(settings.baseUrl)}</span></div></div>
+             <div class="tn-ai-summary">${icon("sparkles", 22)}<div><strong>${m.channelIds?.length ? `${m.channelIds.length} 个已选频道` : `${inboxCount} 个未分类频道`}</strong><span>${esc(settings.model)} · ${esc(settings.baseUrl)}</span></div></div>
+             <label class="tn-field"><span>${esc(t("aiPreferenceLabel"))}</span><input id="ai-preference" type="text" maxlength="300" placeholder="${esc(t("aiPreferencePlaceholder"))}" value="${esc(m.preference || "")}" /></label>
              <div class="tn-ai-actions">
                <button type="button" class="ghost-button" data-action="toggle-ai-settings">设置</button>
-               <button type="button" class="yt-filled-button" data-action="run-ai" ${inboxCount ? "" : "disabled"}>开始分析</button>
+               <button type="button" class="yt-filled-button" data-action="run-ai" ${m.channelIds?.length || inboxCount ? "" : "disabled"}>开始分析</button>
              </div>
              <button type="button" class="tn-link-button" data-action="export-task-from-ai">导出 AI 任务包，交给外部 AI</button>`,
             `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>`,
@@ -1011,11 +1053,15 @@
 
   async function runAi() {
     if (!ui.modal || ui.modal.type !== "ai") return;
+    const prefEl = document.getElementById("ai-preference");
+    const preference = prefEl ? prefEl.value.trim() : ui.modal.preference || "";
+    ui.modal.preference = preference;
+    const channelIds = Array.isArray(ui.modal.channelIds) && ui.modal.channelIds.length ? ui.modal.channelIds : undefined;
     ui.modal.loading = true;
     ui.modal.error = null;
     ui.modal.notice = null;
     renderModal();
-    const res = await send({ type: "aiSuggest" });
+    const res = await send({ type: "aiSuggest", channelIds, preference });
     if (!ui.modal || ui.modal.type !== "ai") return;
     ui.modal.loading = false;
     if (res.ok) {
@@ -1121,6 +1167,44 @@
       ui.selected.clear();
       ui.lastSelectedId = null;
       renderMainContentOnly();
+      return;
+    }
+    if (action === "open-rules") {
+      const res = await send({ type: "getCustomRules" });
+      if (res.ok) customRules = res.rules || [];
+      ui.modal = { type: "rules" };
+      renderModal();
+      return;
+    }
+    if (action === "add-rule") {
+      const keyword = document.getElementById("rule-keyword-input")?.value.trim() || "";
+      const folderId = document.getElementById("rule-folder-select")?.value || "";
+      if (!keyword || !folderId) return showToast("请输入关键词并选择目标文件夹");
+      const next = [...customRules, { id: `r_${Date.now().toString(36)}`, keyword, folderId }];
+      const res = await send({ type: "saveCustomRules", rules: next });
+      if (!res.ok) return showToast(res.error || "保存规则失败");
+      customRules = res.rules;
+      renderModal();
+      showToast("已添加规则");
+      return;
+    }
+    if (action === "delete-rule") {
+      const id = actionEl.dataset.id;
+      const next = customRules.filter((r) => r.id !== id);
+      const res = await send({ type: "saveCustomRules", rules: next });
+      if (!res.ok) return showToast(res.error || "删除规则失败");
+      customRules = res.rules;
+      renderModal();
+      return;
+    }
+    if (action === "batch-ai") {
+      if (!ui.selected.size) return;
+      const ids = [...ui.selected];
+      await openAiModal("api");
+      if (ui.modal && ui.modal.type === "ai") {
+        ui.modal.channelIds = ids;
+        renderModal();
+      }
       return;
     }
     if (action === "batch-move") {
@@ -1372,14 +1456,28 @@
     if (action === "apply-plan") {
       const plan = ui.modal?.plan;
       if (!plan) return;
-      const res = await send({ type: "applyPlan", plan });
+      const checks = document.querySelectorAll(".tn-plan-item-check");
+      let filteredPlan = plan;
+      if (checks.length > 0) {
+        const keep = new Set();
+        checks.forEach((cb) => {
+          if (cb.checked && cb.dataset.planChannel) keep.add(cb.dataset.planChannel);
+        });
+        filteredPlan = {
+          ...plan,
+          assignments: (plan.assignments || []).filter((a) => keep.has(a.channelId)),
+        };
+      }
+      const res = await send({ type: "applyPlan", plan: filteredPlan });
       if (!res.ok) return showToast(res.error || "应用失败");
       state = res.state;
       ui.modal = null;
+      ui.selected.clear();
       const scopeChanged = ui.scope === "inbox";
       if (scopeChanged) ui.scope = "all";
       renderModal();
-      refreshLibraryView({ fullContent: true });
+      await syncUndoStatus();
+      render();
       showToast(`已整理 ${res.applied} 个频道`, true);
       return;
     }
@@ -1474,7 +1572,61 @@
     if (target instanceof HTMLSelectElement && target.id === "channel-sort") {
       ui.sort = target.value || "default";
       updateChannelListDom();
+      return;
     }
+    if (target instanceof HTMLSelectElement && target.id === "lang-select" && I18n) {
+      I18n.setPreference(target.value);
+      render();
+    }
+  });
+
+  let draggedChannelId = null;
+  document.addEventListener("dragstart", (event) => {
+    const row = event.target instanceof Element ? event.target.closest(".channel-row[data-row-id]") : null;
+    if (!row) return;
+    draggedChannelId = row.dataset.rowId;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", draggedChannelId);
+    }
+  });
+  document.addEventListener("dragover", (event) => {
+    if (!draggedChannelId) return;
+    const drop = event.target instanceof Element ? event.target.closest("[data-drop-folder]") : null;
+    if (!drop) return;
+    event.preventDefault();
+    if (!drop.classList.contains("is-drop-target")) drop.classList.add("is-drop-target");
+  });
+  document.addEventListener("dragleave", (event) => {
+    const drop = event.target instanceof Element ? event.target.closest("[data-drop-folder]") : null;
+    if (drop) drop.classList.remove("is-drop-target");
+  });
+  document.addEventListener("drop", async (event) => {
+    const drop = event.target instanceof Element ? event.target.closest("[data-drop-folder]") : null;
+    document.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
+    if (!drop || !draggedChannelId) {
+      draggedChannelId = null;
+      return;
+    }
+    event.preventDefault();
+    const channelId = draggedChannelId;
+    draggedChannelId = null;
+    const folderId = drop.getAttribute("data-drop-folder") || null;
+    const ids = ui.selected.has(channelId) && ui.selected.size > 1 ? [...ui.selected] : [channelId];
+    const res =
+      ids.length > 1
+        ? await send({ type: "batchMoveChannels", channelIds: ids, folderId })
+        : await send({ type: "moveChannel", channelId, folderId });
+    if (!res.ok) return showToast(res.error || "移动失败");
+    state = res.state;
+    if (ids.length > 1) ui.selected.clear();
+    await syncUndoStatus();
+    render();
+    showToast(ids.length > 1 ? `已移动 ${res.moved || 0} 个频道` : `已移动「${state.channels[channelId]?.name || ""}」`, true);
+  });
+  document.addEventListener("dragend", () => {
+    draggedChannelId = null;
+    document.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
   });
 
   document.addEventListener("keydown", (event) => {
@@ -1540,10 +1692,12 @@
 
   async function init() {
     applyTheme(initialTheme());
-    const [res, undoRes, mcpPlanData] = await Promise.all([
+    const [res, undoRes, rulesRes, mcpPlanData] = await Promise.all([
       send({ type: "getState" }),
       send({ type: "getUndoStatus" }),
+      send({ type: "getCustomRules" }),
       chrome.storage.local.get(MCP_LAST_PLAN_KEY).catch(() => ({})),
+      I18n ? I18n.syncFromStorage() : Promise.resolve(),
     ]);
     if (!res.ok) {
       document.getElementById("app").innerHTML = `<div class="list-empty"><strong>无法读取频道库</strong><span>${esc(res.error || "")}</span></div>`;
@@ -1551,6 +1705,7 @@
     }
     state = res.state;
     if (undoRes.ok) undoStatus = { count: undoRes.count || 0, lastLabel: undoRes.lastLabel || "" };
+    if (rulesRes.ok && Array.isArray(rulesRes.rules)) customRules = rulesRes.rules;
     if (mcpPlanData && mcpPlanData[MCP_LAST_PLAN_KEY]) mcpLastPlan = mcpPlanData[MCP_LAST_PLAN_KEY];
     for (const folder of Core.topFolders(state.folders)) ui.expanded.add(folder.id);
     render();

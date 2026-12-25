@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "TubeNest 订阅文件夹",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "在 YouTube 侧边栏中管理嵌套订阅文件夹，支持规则分类、AI 整理、MCP 接入与导入导出。",
+    "description": "Extension description"
+  }
+}
