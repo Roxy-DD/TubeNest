@@ -133,7 +133,14 @@ try {
   }
   if (!extensionId) throw new Error(`未找到 TubeNest 扩展页面，候选 ID：${candidateIds.join(", ")}`);
   console.log(`扩展已加载：${extensionId}`);
+  // 固定 E2E 界面语言为简体中文，避免 Linux Chrome for Testing 默认 en-US 导致中文断言失效。
+  await evaluate(`(async () => {
+    try { localStorage.setItem('tubenest-locale', 'zh-CN'); } catch {}
+    await chrome.storage.local.set({ 'tubenest-locale': 'zh-CN' });
+  })()`);
+  await navigate(`chrome-extension://${extensionId}/manager.html`);
   await waitFor("document.querySelector('.mgr-page-head h1')?.textContent === '全部频道'", "整理中心首屏");
+  assert((await evaluate("Boolean(document.querySelector('#lang-select'))")) === true, "整理中心显示语言切换器");
   assert((await evaluate("document.querySelector('.mgr-brand-name')?.textContent")) === "TubeNest", "整理中心以扩展页面加载");
   const supportInfo = await evaluate(`(() => {
     const link = document.querySelector('.mgr-support-btn');

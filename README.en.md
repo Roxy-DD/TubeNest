@@ -11,6 +11,14 @@
 
 All subscriptions, folders, rules, settings, and API keys stay in `chrome.storage.local` on your device—nothing is sent to any TubeNest server.
 
+## Preview
+
+| YouTube Sidebar | Manager |
+| --- | --- |
+| ![TubeNest in the YouTube sidebar](previews/youtube-real.png) | ![TubeNest Manager](previews/manager.png) |
+
+Icon previews across light/dark backgrounds and 16–128px sizes are available in [`previews/icon-preview.png`](previews/icon-preview.png).
+
 ## Features
 
 - **Native YouTube Sidebar Integration**: Mounts directly inside `ytd-guide-renderer` (light & dark themes), auto-expands subscriptions, fills lazy-loaded avatars from `thumbnails` metadata, persists expand/collapse state, highlights the active channel, and provides instant filtering.
