@@ -437,17 +437,105 @@
   }
 
   function renameFolder(state, id, name) {
+    return updateFolder(state, id, { name });
+  }
+
+  function updateFolder(state, id, patch = {}) {
     const folder = folderById(state.folders, id);
     if (!folder) return { ok: false, error: "文件夹不存在" };
-    const clean = cleanName(name, 40);
-    if (!clean) return { ok: false, error: "文件夹名称不能为空" };
-    if (folder.name === clean) return { ok: true, state };
+    let nextName = folder.name;
+    if (patch.name !== undefined) {
+      const clean = cleanName(patch.name, 40);
+      if (!clean) return { ok: false, error: "文件夹名称不能为空" };
+      nextName = clean;
+    }
+    let nextParentId = folder.parentId || null;
+    if (patch.parentId !== undefined) {
+      const rawParent = patch.parentId ? safeId(patch.parentId, 100) : null;
+      if (rawParent && !folderById(state.folders, rawParent)) return { ok: false, error: "父文件夹不存在" };
+      if (rawParent) {
+        const descendants = descendantFolderIds(state.folders, id);
+        if (descendants.has(rawParent)) return { ok: false, error: "不能把文件夹移动到自身或子文件夹下" };
+      }
+      nextParentId = rawParent;
+    }
+    if (folder.name === nextName && (folder.parentId || null) === nextParentId) {
+      return { ok: true, state, unchanged: true };
+    }
+    const ts = now();
+    let order = folder.order;
+    if ((folder.parentId || null) !== nextParentId) {
+      const siblings = childFolders(state.folders, nextParentId);
+      order = siblings.reduce((max, f) => Math.max(max, f.order ?? 0), 0) + 1;
+    }
     const next = {
       ...state,
-      folders: state.folders.map((f) => (f.id === id ? { ...f, name: clean } : f)),
-      updatedAt: now(),
+      folders: state.folders.map((f) => (f.id === id ? { ...f, name: nextName, parentId: nextParentId, order } : f)),
+      updatedAt: ts,
     };
     return { ok: true, state: next };
+  }
+
+  function batchMoveChannels(state, channelIds, folderId) {
+    if (!Array.isArray(channelIds) || channelIds.length === 0) return { ok: false, error: "请先选择要移动的频道" };
+    if (folderId && !folderById(state.folders, folderId)) return { ok: false, error: "目标文件夹不存在" };
+    const targetFolderId = folderId || null;
+    const source = targetFolderId ? "manual" : "none";
+    const ts = now();
+    let nextChannels = null;
+    let moved = 0;
+    const seen = new Set();
+    for (const channelId of channelIds) {
+      if (seen.has(channelId)) continue;
+      seen.add(channelId);
+      const channel = state.channels[channelId];
+      if (!channel) continue;
+      if (channel.folderId === targetFolderId && channel.source === source) continue;
+      if (!nextChannels) nextChannels = { ...state.channels };
+      nextChannels[channelId] = { ...channel, folderId: targetFolderId, source, updatedAt: ts };
+      moved += 1;
+    }
+    if (!moved) return { ok: true, state, moved: 0, unchanged: true };
+    return { ok: true, state: { ...state, channels: nextChannels, updatedAt: ts }, moved };
+  }
+
+  function batchSetLock(state, channelIds, locked) {
+    if (!Array.isArray(channelIds) || channelIds.length === 0) return { ok: false, error: "请先选择频道" };
+    const isLocked = Boolean(locked);
+    const ts = now();
+    let nextChannels = null;
+    let changed = 0;
+    const seen = new Set();
+    for (const channelId of channelIds) {
+      if (seen.has(channelId)) continue;
+      seen.add(channelId);
+      const channel = state.channels[channelId];
+      if (!channel) continue;
+      const source =
+        isLocked && (channel.source === "rule" || channel.source === "ai" || channel.source === "none") ? "manual" : channel.source;
+      if (channel.locked === isLocked && channel.source === source) continue;
+      if (!nextChannels) nextChannels = { ...state.channels };
+      nextChannels[channelId] = { ...channel, locked: isLocked, source, updatedAt: ts };
+      changed += 1;
+    }
+    if (!changed) return { ok: true, state, changed: 0, unchanged: true };
+    return { ok: true, state: { ...state, channels: nextChannels, updatedAt: ts }, changed };
+  }
+
+  function reapplyRules(state) {
+    const ts = now();
+    let nextChannels = null;
+    let matched = 0;
+    for (const channel of Object.values(state.channels)) {
+      if (channel.locked || channel.folderId) continue;
+      const folderId = classifyChannel(channel);
+      if (!folderId || !folderById(state.folders, folderId)) continue;
+      if (!nextChannels) nextChannels = { ...state.channels };
+      nextChannels[channel.id] = { ...channel, folderId, source: "rule", updatedAt: ts };
+      matched += 1;
+    }
+    if (!matched) return { ok: true, state, matched: 0, unchanged: true };
+    return { ok: true, state: { ...state, channels: nextChannels, updatedAt: ts }, matched };
   }
 
   function deleteFolder(state, id) {
@@ -775,8 +863,12 @@
     folderPathText,
     createFolder,
     renameFolder,
+    updateFolder,
     deleteFolder,
     moveChannel,
+    batchMoveChannels,
+    batchSetLock,
+    reapplyRules,
     setLock,
     exportLibrary,
     validateLibrary,

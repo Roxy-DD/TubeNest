@@ -5,6 +5,7 @@
 
   const Core = globalThis.TubeNestCore;
   const STATE_KEY = "tubenest:state:v1";
+  const MCP_LAST_PLAN_KEY = "tubenest:mcp-last-plan:v1";
   const THEME_KEY = "tubenest-theme";
   const SUPPORT_URL = "https://ifdian.net/a/Roxy-DD";
   const SUPPORT_HIDDEN_KEY = "tubenest-support-hidden";
@@ -119,11 +120,16 @@
   }
 
   let state = null;
+  let undoStatus = { count: 0, lastLabel: "" };
+  let mcpLastPlan = null;
   let ui = {
     scope: "all",
     filter: "all",
+    sort: "default",
     search: "",
     expanded: new Set(),
+    selected: new Set(),
+    lastSelectedId: null,
     modal: null,
     toastUndo: false,
   };
@@ -172,10 +178,6 @@
     return `<span class="${cls} avatar-fallback" aria-hidden="true">${icon("user", cls === "tn-pick-avatar" ? 16 : 18)}</span>`;
   }
 
-  function folderPath(folderId) {
-    return Core.folderPathNames(state.folders, folderId).join(" / ");
-  }
-
   function flattenFolders(parentId = null, depth = 0, out = []) {
     for (const folder of Core.childFolders(state.folders, parentId)) {
       out.push({ folder, depth });
@@ -208,11 +210,18 @@
     else if (ui.scope === "inbox") list = index.inbox.filter((c) => c.subscribed !== false);
     else list = Core.channelsInFolder(state, ui.scope).filter((c) => c.subscribed !== false);
     if (ui.filter === "inbox") list = list.filter((c) => !c.folderId);
-    if (ui.filter === "locked") list = list.filter((c) => c.locked);
+    else if (ui.filter === "locked") list = list.filter((c) => c.locked);
+    else if (ui.filter === "rule") list = list.filter((c) => c.source === "rule" && c.folderId);
+    else if (ui.filter === "ai") list = list.filter((c) => c.source === "ai" && c.folderId);
+    else if (ui.filter === "manual") list = list.filter((c) => c.source === "manual" && c.folderId);
     const query = ui.search.trim().toLocaleLowerCase("zh-CN");
     if (query) list = list.filter((c) => channelHaystack(c).includes(query));
     list = [...list];
-    if (ui.scope === "all" && ui.filter === "all" && !query) {
+    if (ui.sort === "name") {
+      list.sort((a, b) => collator.compare(a.name, b.name));
+    } else if (ui.sort === "recent") {
+      list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || collator.compare(a.name, b.name));
+    } else if (ui.scope === "all" && ui.filter === "all" && !query) {
       list.sort((a, b) => {
         if (!!a.folderId !== !!b.folderId) return a.folderId ? 1 : -1;
         return collator.compare(a.name, b.name);
@@ -225,6 +234,9 @@
 
   function renderTopbar() {
     const themeIcon = currentTheme() === "dark" ? "sun" : "moon";
+    const undoBtn = undoStatus.count
+      ? `<button type="button" class="mgr-text-btn" data-action="undo" title="撤销：${esc(undoStatus.lastLabel || "上一次操作")}（剩余 ${undoStatus.count} 步）" aria-label="撤销上一步操作">${icon("undo", 17)}<span>撤销</span></button>`
+      : "";
     return `
       <header class="mgr-topbar">
         <div class="mgr-topbar-left">
@@ -233,9 +245,10 @@
         </div>
         <label class="search-field mgr-search">
           ${icon("search", 18)}
-          <input id="channel-search" type="search" placeholder="搜索频道" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="搜索频道" />
+          <input id="channel-search" type="search" placeholder="搜索频道（/ 或 Ctrl+K）" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="搜索频道" />
         </label>
         <div class="mgr-topbar-actions">
+          ${undoBtn}
           ${
             supportHidden
               ? ""
@@ -317,11 +330,14 @@
     const folder = channel.folderId ? Core.folderById(state.folders, channel.folderId) : null;
     const path = folder ? folderPath(folder.id) : "未分类";
     const status = statusMeta(channel);
+    const checked = ui.selected.has(channel.id);
+    const channelUrl = `https://www.youtube.com${channel.href || channel.id}`;
     return `
-      <div class="channel-row" data-row-id="${esc(channel.id)}">
-        ${avatarMarkup(channel)}
+      <div class="channel-row ${checked ? "is-selected" : ""}" data-row-id="${esc(channel.id)}">
+        <label class="tn-check-cell" title="选择频道（Shift 连选）"><input type="checkbox" class="tn-row-check" data-action="toggle-select" data-channel="${esc(channel.id)}" ${checked ? "checked" : ""} aria-label="选择 ${esc(channel.name)}" /></label>
+        <a class="tn-channel-avatar-link" href="${esc(channelUrl)}" target="_blank" rel="noopener noreferrer" title="在 YouTube 打开 ${esc(channel.name)}">${avatarMarkup(channel)}</a>
         <div class="channel-copy">
-          <div class="channel-name" title="${esc(channel.name)}">${esc(channel.name)}</div>
+          <a class="channel-name tn-channel-link-text" href="${esc(channelUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(channel.name)}">${esc(channel.name)}</a>
           <div class="channel-handle">${esc(channel.handle || channel.href)}</div>
         </div>
         <div class="channel-folder-cell">
@@ -336,10 +352,12 @@
 
   function emptyListMarkup() {
     let title = "没有匹配的频道";
-    let text = "换个关键词试试";
+    let text = "换个关键词或筛选条件试试";
+    let cta = "";
     if (!channelsArray().length) {
       title = "频道库为空";
       text = "打开 YouTube 并启用 TubeNest 后会自动同步订阅";
+      cta = `<a class="yt-filled-button tn-empty-cta" href="https://www.youtube.com/feed/channels" target="_blank" rel="noopener noreferrer">打开 YouTube 同步订阅</a>`;
     } else if (ui.filter === "inbox" && !channelsArray().some((c) => !c.folderId)) {
       title = "没有未分类频道";
       text = "";
@@ -347,7 +365,34 @@
       title = "没有锁定的频道";
       text = "";
     }
-    return `<div class="list-empty"><span class="list-empty-icon">${icon(ui.filter === "inbox" ? "check" : "search", 24)}</span><strong>${title}</strong>${text ? `<span>${esc(text)}</span>` : ""}</div>`;
+    return `<div class="list-empty"><span class="list-empty-icon">${icon(ui.filter === "inbox" ? "check" : "search", 24)}</span><strong>${title}</strong>${text ? `<span>${esc(text)}</span>` : ""}${cta}</div>`;
+  }
+
+  function renderBatchBar() {
+    const count = ui.selected.size;
+    if (!count) return "";
+    return `
+      <div class="tn-batch-bar" role="region" aria-label="批量操作">
+        <span class="tn-batch-count">已选 <strong>${count}</strong> 个频道</span>
+        <div class="tn-batch-actions">
+          <button type="button" class="mgr-text-btn" data-action="batch-move">${icon("folderMove", 16)}<span>移动到…</span></button>
+          <button type="button" class="mgr-text-btn" data-action="batch-lock">${icon("lock", 16)}<span>锁定</span></button>
+          <button type="button" class="mgr-text-btn" data-action="batch-unlock">${icon("lockOpen", 16)}<span>解锁</span></button>
+          <button type="button" class="mgr-text-btn" data-action="clear-selection">${icon("x", 16)}<span>取消</span></button>
+        </div>
+      </div>`;
+  }
+
+  function renderMcpNotice() {
+    if (!mcpLastPlan) return "";
+    return `
+      <div class="tn-mcp-banner" role="status">
+        <span><strong>MCP 已应用分类方案</strong>：整理 ${mcpLastPlan.applied || 0} 个频道${mcpLastPlan.createdFolders ? `，新建 ${mcpLastPlan.createdFolders} 个文件夹` : ""}。</span>
+        <div class="tn-mcp-banner-actions">
+          ${undoStatus.count ? `<button type="button" class="tn-banner-link" data-action="undo">撤销</button>` : ""}
+          <button type="button" class="tn-banner-link" data-action="dismiss-mcp-banner">知道了</button>
+        </div>
+      </div>`;
   }
 
   function renderChannelList(list = visibleChannels()) {
@@ -361,6 +406,7 @@
     const children = folder ? Core.childFolders(state.folders, folder.id) : [];
     const title = scope === "all" ? "全部频道" : scope === "inbox" ? "未分类" : folder?.name || "全部频道";
     const visible = visibleChannels();
+    const allSelected = visible.length > 0 && visible.every((c) => ui.selected.has(c.id));
     const subfolders = children.length
       ? `<div class="subfolder-strip">${children
           .map(
@@ -373,11 +419,12 @@
       : "";
     const folderActions = folder
       ? `<div class="mgr-page-actions">
-           <button type="button" class="mgr-text-btn" data-action="rename-folder" data-id="${esc(folder.id)}">${icon("edit", 16)}<span>重命名</span></button>
+           <button type="button" class="mgr-text-btn" data-action="rename-folder" data-id="${esc(folder.id)}">${icon("edit", 16)}<span>编辑</span></button>
            <button type="button" class="mgr-text-btn is-danger" data-action="delete-folder" data-id="${esc(folder.id)}">${icon("trash", 16)}<span>删除</span></button>
          </div>`
       : "";
     const html = `
+      ${renderMcpNotice()}
       <div class="mgr-page-head"><div class="mgr-page-title"><h1>${esc(title)}</h1><span id="list-count" class="mgr-count">${visible.length} 个频道</span></div>${folderActions}</div>
       ${subfolders}
       <div class="mgr-toolbar">
@@ -385,10 +432,25 @@
           <button type="button" class="${ui.filter === "all" ? "is-active" : ""}" data-action="set-filter" data-filter="all">全部</button>
           <button type="button" class="${ui.filter === "inbox" ? "is-active" : ""}" data-action="set-filter" data-filter="inbox">未分类</button>
           <button type="button" class="${ui.filter === "locked" ? "is-active" : ""}" data-action="set-filter" data-filter="locked">已锁定</button>
+          <button type="button" class="${ui.filter === "rule" ? "is-active" : ""}" data-action="set-filter" data-filter="rule">规则</button>
+          <button type="button" class="${ui.filter === "ai" ? "is-active" : ""}" data-action="set-filter" data-filter="ai">AI</button>
+          <button type="button" class="${ui.filter === "manual" ? "is-active" : ""}" data-action="set-filter" data-filter="manual">人工</button>
+        </div>
+        <div class="mgr-toolbar-right">
+          <button type="button" class="mgr-text-btn" data-action="reapply-rules" title="对未分类且未锁定的频道重新运行本地关键词规则">规则分类</button>
+          <select id="channel-sort" class="tn-sort-select" aria-label="排序方式">
+            <option value="default" ${ui.sort === "default" ? "selected" : ""}>默认排序</option>
+            <option value="name" ${ui.sort === "name" ? "selected" : ""}>按名称</option>
+            <option value="recent" ${ui.sort === "recent" ? "selected" : ""}>最近新增</option>
+          </select>
         </div>
       </div>
+      ${renderBatchBar()}
       <section class="channel-panel" aria-label="${esc(title)}">
-        <div class="channel-table-head"><span></span><span>频道</span><span>文件夹</span><span>来源</span><span></span></div>
+        <div class="channel-table-head">
+          <label class="tn-check-cell" title="全选当前列表"><input type="checkbox" class="tn-select-all" data-action="toggle-select-all" ${allSelected ? "checked" : ""} aria-label="全选当前列表" /></label>
+          <span></span><span>频道</span><span>文件夹</span><span>来源</span><span></span>
+        </div>
         <div id="channel-list" class="channel-list">${renderChannelList(visible)}</div>
       </section>`;
     lastRenderedIdsKey = visible.map((c) => c.id).join("\u0001");
@@ -646,10 +708,33 @@
       );
     } else if (m.type === "rename-folder") {
       const folder = Core.folderById(state.folders, m.id);
+      const excluded = Core.descendantFolderIds(state.folders, m.id);
+      const options = flattenFolders()
+        .filter(({ folder: f }) => !excluded.has(f.id))
+        .map(({ folder: f, depth }) => `<option value="${esc(f.id)}" ${(m.parentId ?? folder?.parentId ?? "") === f.id ? "selected" : ""}>${"　".repeat(depth)}${esc(f.name)}</option>`)
+        .join("");
       html = modalShell(
-        "重命名文件夹",
-        `<label class="tn-field"><span>名称</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name ?? folder?.name ?? "")}" autocomplete="off" /></label>`,
+        "编辑文件夹",
+        `<label class="tn-field"><span>名称</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name ?? folder?.name ?? "")}" autocomplete="off" /></label>
+         <label class="tn-field"><span>父文件夹</span><select id="folder-parent-select"><option value="" ${!(m.parentId ?? folder?.parentId) ? "selected" : ""}>顶层</option>${options}</select></label>`,
         `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-filled-button" data-action="submit-folder" data-mode="rename" data-id="${esc(m.id)}">保存</button>`,
+      );
+    } else if (m.type === "batch-move") {
+      const count = ui.selected.size;
+      const rows = flattenFolders()
+        .map(
+          ({ folder, depth }) => `
+            <button type="button" class="tn-pick-row" data-action="pick-batch-folder" data-folder="${esc(folder.id)}" style="--depth:${depth}">
+              ${icon("folder", 18)}<span class="tn-pick-name">${esc(folder.name)}</span><span class="tn-pick-count">${Core.folderCount(state, folder.id)}</span>
+            </button>`,
+        )
+        .join("");
+      html = modalShell(
+        `批量移动到文件夹（${count} 个频道）`,
+        `<div class="tn-pick-list">
+           <button type="button" class="tn-pick-row" data-action="pick-batch-folder" data-folder="">${icon("inbox", 18)}<span class="tn-pick-name">未分类</span></button>
+           ${rows}
+         </div>`,
       );
     } else if (m.type === "delete-folder") {
       const folder = Core.folderById(state.folders, m.id);
@@ -775,6 +860,7 @@
              <label class="tn-field"><span>模型</span><input id="ai-model" type="text" value="${esc(settings?.model || "gpt-4o-mini")}" placeholder="模型名称" spellcheck="false" /></label>
              <label class="tn-field"><span>API Key</span><input id="ai-key" type="password" value="" placeholder="${settings?.hasKey ? "已保存，留空保持不变" : "sk-..."}" autocomplete="off" spellcheck="false" /></label>
              <div class="tn-ai-actions">
+               ${settings.hasKey ? `<button type="button" class="ghost-button is-danger" data-action="clear-ai-key">清除 Key</button>` : ""}
                <button type="button" class="ghost-button" data-action="test-ai">测试连接</button>
                <button type="button" class="yt-filled-button" data-action="save-ai">保存</button>
              </div>
@@ -995,9 +1081,95 @@
       const id = actionEl.dataset.id;
       const folder = Core.folderById(state.folders, id);
       if (!folder) return;
-      ui.modal = { type: "rename-folder", id, name: folder.name };
+      ui.modal = { type: "rename-folder", id, name: folder.name, parentId: folder.parentId || "" };
       renderModal();
       setTimeout(() => document.getElementById("folder-name-input")?.select(), 30);
+      return;
+    }
+    if (action === "toggle-select") {
+      const channelId = actionEl.dataset.channel;
+      if (!channelId) return;
+      const list = visibleChannels();
+      if (event.shiftKey && ui.lastSelectedId && ui.lastSelectedId !== channelId) {
+        const a = list.findIndex((c) => c.id === ui.lastSelectedId);
+        const b = list.findIndex((c) => c.id === channelId);
+        if (a !== -1 && b !== -1) {
+          const [start, end] = a < b ? [a, b] : [b, a];
+          const shouldSelect = actionEl.checked;
+          for (let i = start; i <= end; i++) {
+            if (shouldSelect) ui.selected.add(list[i].id);
+            else ui.selected.delete(list[i].id);
+          }
+        }
+      } else if (actionEl.checked) {
+        ui.selected.add(channelId);
+      } else {
+        ui.selected.delete(channelId);
+      }
+      ui.lastSelectedId = channelId;
+      renderMainContentOnly();
+      return;
+    }
+    if (action === "toggle-select-all") {
+      const list = visibleChannels();
+      if (actionEl.checked) for (const c of list) ui.selected.add(c.id);
+      else for (const c of list) ui.selected.delete(c.id);
+      renderMainContentOnly();
+      return;
+    }
+    if (action === "clear-selection") {
+      ui.selected.clear();
+      ui.lastSelectedId = null;
+      renderMainContentOnly();
+      return;
+    }
+    if (action === "batch-move") {
+      if (!ui.selected.size) return;
+      ui.modal = { type: "batch-move" };
+      renderModal();
+      return;
+    }
+    if (action === "pick-batch-folder") {
+      const folderId = actionEl.dataset.folder || null;
+      const ids = [...ui.selected];
+      const res = await send({ type: "batchMoveChannels", channelIds: ids, folderId });
+      if (!res.ok) return showToast(res.error || "批量移动失败");
+      state = res.state;
+      ui.selected.clear();
+      ui.lastSelectedId = null;
+      ui.modal = null;
+      renderModal();
+      await syncUndoStatus();
+      render();
+      showToast(`已移动 ${res.moved || 0} 个频道`, Boolean(res.moved));
+      return;
+    }
+    if (action === "batch-lock" || action === "batch-unlock") {
+      const locked = action === "batch-lock";
+      const ids = [...ui.selected];
+      const res = await send({ type: "batchSetLock", channelIds: ids, locked });
+      if (!res.ok) return showToast(res.error || "操作失败");
+      state = res.state;
+      ui.selected.clear();
+      ui.lastSelectedId = null;
+      await syncUndoStatus();
+      render();
+      showToast(locked ? `已锁定 ${res.changed || 0} 个频道` : `已解锁 ${res.changed || 0} 个频道`, Boolean(res.changed));
+      return;
+    }
+    if (action === "reapply-rules") {
+      const res = await send({ type: "reapplyRules" });
+      if (!res.ok) return showToast(res.error || "规则分类失败");
+      state = res.state;
+      await syncUndoStatus();
+      render();
+      showToast(res.matched ? `规则已归类 ${res.matched} 个频道` : "没有匹配到可归类的未分类频道", Boolean(res.matched));
+      return;
+    }
+    if (action === "dismiss-mcp-banner") {
+      mcpLastPlan = null;
+      await send({ type: "clearMcpLastPlan" });
+      renderMainContentOnly();
       return;
     }
     if (action === "delete-folder") {
@@ -1143,14 +1315,16 @@
         showToast(`已新建「${res.folder.name}」`);
       } else {
         const folderId = actionEl.dataset.id;
-        const res = await send({ type: "renameFolder", id: folderId, name });
-        if (!res.ok) return showToast(res.error || "重命名失败");
+        const parentId = document.getElementById("folder-parent-select")?.value || null;
+        const res = await send({ type: "updateFolder", id: folderId, name, parentId });
+        if (!res.ok) return showToast(res.error || "保存失败");
         state = res.state;
+        if (parentId) ui.expanded.add(parentId);
         ui.modal = null;
         renderModal();
-        updateSidebar();
-        if (ui.scope === folderId) renderMainContentOnly();
-        showToast("已重命名");
+        await syncUndoStatus();
+        render();
+        showToast("已保存文件夹");
       }
       return;
     }
@@ -1225,19 +1399,41 @@
       const res = await send({ type: "undo" });
       if (!res.ok) return showToast(res.error || "无法撤销");
       state = res.state;
+      undoStatus = { count: res.undoCount ?? 0, lastLabel: res.lastUndoLabel || "" };
+      ui.selected.clear();
       render();
-      showToast("已撤销");
+      showToast(`已撤销：${res.undoneLabel || "上一次操作"}`);
       return;
     }
     if (action === "save-ai") {
       await saveAiSettingsFromModal();
       return;
     }
+    if (action === "clear-ai-key") {
+      if (!ui.modal || ui.modal.type !== "ai") return;
+      const baseUrl = document.getElementById("ai-base-url")?.value.trim() || ui.modal.settings?.baseUrl || "https://api.openai.com/v1";
+      const model = document.getElementById("ai-model")?.value.trim() || ui.modal.settings?.model || "gpt-4o-mini";
+      const res = await send({ type: "saveAiSettings", baseUrl, model, clearKey: true });
+      if (!res.ok) {
+        ui.modal.error = res.error || "清除失败";
+        ui.modal.notice = null;
+        renderModal();
+        return;
+      }
+      ui.modal.settings = res.settings;
+      ui.modal.showSettings = true;
+      ui.modal.error = null;
+      ui.modal.notice = "已清除本地保存的 API Key";
+      renderModal();
+      return;
+    }
     if (action === "test-ai") {
       if (!ui.modal || ui.modal.type !== "ai") return;
-      const res = await send({ type: "testAi" });
+      const baseUrl = document.getElementById("ai-base-url")?.value.trim() || "";
+      const apiKey = document.getElementById("ai-key")?.value.trim() || "";
+      const res = await send({ type: "testAi", baseUrl, apiKey });
       ui.modal.error = res.ok ? null : res.error || "连接失败";
-      ui.modal.notice = res.ok ? "连接成功" : null;
+      ui.modal.notice = res.ok ? `连接成功${res.modelCount !== undefined ? `（${res.modelCount} 个模型）` : ""}` : null;
       renderModal();
       return;
     }
@@ -1273,10 +1469,36 @@
     }
   });
 
+  document.addEventListener("change", (event) => {
+    const target = event.target;
+    if (target instanceof HTMLSelectElement && target.id === "channel-sort") {
+      ui.sort = target.value || "default";
+      updateChannelListDom();
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && ui.modal) {
       ui.modal = null;
       renderModal();
+      return;
+    }
+    if (event.key === "Enter" && ui.modal && (ui.modal.type === "new-folder" || ui.modal.type === "rename-folder")) {
+      const active = document.activeElement;
+      if (active && active.id === "folder-name-input") {
+        event.preventDefault();
+        document.querySelector('[data-action="submit-folder"]')?.click();
+      }
+      return;
+    }
+    const isInput = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+    if ((event.key === "k" && (event.ctrlKey || event.metaKey)) || (event.key === "/" && !isInput && !ui.modal)) {
+      event.preventDefault();
+      const input = document.getElementById("channel-search");
+      if (input) {
+        input.focus();
+        input.select();
+      }
     }
   });
 
@@ -1299,20 +1521,37 @@
     }
   });
 
+  async function syncUndoStatus() {
+    const res = await send({ type: "getUndoStatus" });
+    if (res.ok) undoStatus = { count: res.count || 0, lastLabel: res.lastLabel || "" };
+  }
+
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !changes[STATE_KEY]?.newValue) return;
-    state = changes[STATE_KEY].newValue;
-    scheduleLibraryRefresh();
+    if (areaName !== "local") return;
+    if (changes[MCP_LAST_PLAN_KEY]) {
+      mcpLastPlan = changes[MCP_LAST_PLAN_KEY].newValue || null;
+      scheduleLibraryRefresh(true);
+    }
+    if (changes[STATE_KEY]?.newValue) {
+      state = changes[STATE_KEY].newValue;
+      syncUndoStatus().then(() => scheduleLibraryRefresh());
+    }
   });
 
   async function init() {
     applyTheme(initialTheme());
-    const res = await send({ type: "getState" });
+    const [res, undoRes, mcpPlanData] = await Promise.all([
+      send({ type: "getState" }),
+      send({ type: "getUndoStatus" }),
+      chrome.storage.local.get(MCP_LAST_PLAN_KEY).catch(() => ({})),
+    ]);
     if (!res.ok) {
       document.getElementById("app").innerHTML = `<div class="list-empty"><strong>无法读取频道库</strong><span>${esc(res.error || "")}</span></div>`;
       return;
     }
     state = res.state;
+    if (undoRes.ok) undoStatus = { count: undoRes.count || 0, lastLabel: undoRes.lastLabel || "" };
+    if (mcpPlanData && mcpPlanData[MCP_LAST_PLAN_KEY]) mcpLastPlan = mcpPlanData[MCP_LAST_PLAN_KEY];
     for (const folder of Core.topFolders(state.folders)) ui.expanded.add(folder.id);
     render();
   }

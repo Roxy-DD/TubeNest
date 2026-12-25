@@ -510,3 +510,68 @@ ytd-guide-renderer.tubenest-active > *:not(#tubenest-panel) {
 #tubenest-fab .tn-icon {
   display: block;
 }
+
+#tubenest-panel .tn-sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin: 2px 8px 6px;
+  padding: 0 10px;
+  border: 1px solid var(--tn-border);
+  border-radius: 17px;
+  background: transparent;
+  color: var(--tn-text-2);
+  transition: border-color 0.15s ease;
+}
+
+#tubenest-panel .tn-sidebar-search:focus-within {
+  border-color: var(--tn-border-strong);
+  color: var(--tn-text);
+}
+
+#tubenest-panel .tn-sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--tn-text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+#tubenest-panel .tn-sidebar-search-input::placeholder {
+  color: var(--tn-muted);
+}
+
+#tubenest-panel .tn-channel.is-current {
+  background: var(--tn-hover);
+}
+
+#tubenest-panel .tn-channel.is-current .tn-channel-name {
+  font-weight: 500;
+}
+
+.tn-modal-backdrop .tn-modal-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 0 16px 10px;
+  padding: 0 12px;
+  border: 1px solid var(--tn-border);
+  border-radius: 18px;
+  color: var(--tn-text-2);
+}
+
+.tn-modal-backdrop .tn-modal-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--tn-text);
+  font-family: inherit;
+  font-size: 13px;
+}

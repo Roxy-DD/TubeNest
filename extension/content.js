@@ -5,6 +5,7 @@
 
   const DISABLED_KEY = "tubenest:disabled";
   const STATE_KEY = "tubenest:state:v1";
+  const EXPANDED_KEY = "tubenest:sidebar-expanded:v1";
   const params = new URLSearchParams(location.search);
   if (params.has("tubenest")) {
     sessionStorage.removeItem("tubenest:enabled");
@@ -23,10 +24,14 @@
     expanded: new Set(),
     showInbox: false,
     hidden: false,
+    search: "",
+    moveSearch: "",
     lastSignature: "",
     moveChannelId: null,
     pendingSync: false,
   };
+  let fabEl = null;
+  let saveExpandedTimer = null;
   let triedExpandNative = false;
   let expandedInitialized = false;
   let panelDom = null;
@@ -60,6 +65,7 @@
     openInNew: ["M14 4h6v6", "M20 4l-9 9", "M10 6H4v14h14v-6"],
     x: ["M6 6l12 12M18 6 6 18"],
     lock: ["M5 11h14v10H5Z", "M8 11V8a4 4 0 0 1 8 0v3"],
+    search: ["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z", "m20 20-3.5-3.5"],
   };
 
   function icon(name, size = 20) {
@@ -246,14 +252,20 @@
     return h("span", { class: "tn-avatar tn-avatar-fallback", "aria-hidden": "true" }, icon("user", 16));
   }
 
+  function currentChannelPath() {
+    const raw = location.pathname.replace(/\/+$/, "");
+    return /^\/(@[^/?#]+|channel\/UC[\w-]+)/.test(raw) ? raw.match(/^\/(@[^/?#]+|channel\/UC[\w-]+)/)[0] : "";
+  }
+
   function renderChannel(channel, depth = null) {
     const depthStyle = depth !== null ? `--depth:${depth}` : "";
-    const sig = `${channel.name}\u0000${channel.href}\u0000${channel.avatar || ""}\u0000${channel.locked ? 1 : 0}\u0000${depthStyle}`;
+    const isCurrent = currentChannelPath() === channel.href;
+    const sig = `${channel.name}\u0000${channel.href}\u0000${channel.avatar || ""}\u0000${channel.locked ? 1 : 0}\u0000${isCurrent ? 1 : 0}\u0000${depthStyle}`;
     const cached = channelRowCache.get(channel.id);
     if (cached && cached.sig === sig) return cached.el;
     const el = h(
       "div",
-      { class: `tn-channel ${channel.locked ? "is-locked" : ""}`, "data-tn-channel": channel.id, ...(depthStyle ? { style: depthStyle } : {}) },
+      { class: `tn-channel ${channel.locked ? "is-locked" : ""} ${isCurrent ? "is-current" : ""}`, "data-tn-channel": channel.id, ...(depthStyle ? { style: depthStyle } : {}) },
       h("a", { class: "tn-channel-link", href: channel.href, title: channel.name }, avatarNode(channel), h("span", { class: "tn-channel-name", text: channel.name })),
       channel.locked ? h("span", { class: "tn-lock", title: "已锁定" }, icon("lock", 13)) : null,
       h(
@@ -356,6 +368,26 @@
     return entry.el;
   }
 
+  function saveExpandedState() {
+    if (saveExpandedTimer) clearTimeout(saveExpandedTimer);
+    saveExpandedTimer = setTimeout(() => {
+      saveExpandedTimer = null;
+      try {
+        chrome.storage.local.set({ [EXPANDED_KEY]: [...state.expanded] });
+      } catch {}
+    }, 150);
+  }
+
+  async function loadExpandedState() {
+    try {
+      const data = await chrome.storage.local.get(EXPANDED_KEY);
+      if (Array.isArray(data[EXPANDED_KEY])) {
+        state.expanded = new Set(data[EXPANDED_KEY].filter((id) => typeof id === "string"));
+        expandedInitialized = true;
+      }
+    } catch {}
+  }
+
   function ensureInitialExpanded() {
     if (expandedInitialized) return;
     expandedInitialized = true;
@@ -391,11 +423,25 @@
         h("button", { type: "button", class: "tn-icon-btn", "data-tn-action": "restore", title: "恢复原生侧边栏", "aria-label": "恢复原生侧边栏" }, icon("x", 18)),
       ),
     );
+    const searchInput = h("input", {
+      type: "search",
+      class: "tn-sidebar-search-input",
+      placeholder: "筛选订阅频道…",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": "筛选订阅频道",
+    });
+    searchInput.addEventListener("input", () => {
+      state.search = searchInput.value;
+      renderPanel();
+    });
+    const searchWrap = h("div", { class: "tn-sidebar-search" }, icon("search", 15), searchInput);
     const totalCountEl = h("span", { class: "tn-count" });
-    const allBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "expand-all" }, icon("layers", 20), h("span", { class: "tn-scope-name", text: "全部订阅" }), totalCountEl);
+    const allBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "expand-all", title: "点击展开或折叠全部文件夹" }, icon("layers", 20), h("span", { class: "tn-scope-name", text: "全部订阅" }), totalCountEl);
     const inboxCountEl = h("span", { class: "tn-count" });
     const inboxBtn = h("button", { type: "button", class: "tn-scope-row", "data-tn-action": "toggle-inbox" }, icon("inbox", 20), h("span", { class: "tn-scope-name", text: "未分类" }), inboxCountEl);
     const inboxList = h("div", { class: "tn-inbox-list" });
+    const searchResults = h("div", { class: "tn-inbox-list tn-search-results" });
     const tree = h("div", { class: "tn-tree" });
     const empty = h("div", { class: "tn-empty", text: "未检测到订阅频道" });
     const divider2 = h("div", { class: "tn-divider" });
@@ -409,8 +455,10 @@
     );
     panelDom = {
       shell: panel,
-      staticNodes: [topNav, divider1, head, allBtn, inboxBtn],
+      staticNodes: [topNav, divider1, head, searchWrap, allBtn, inboxBtn],
       tailNodes: [divider2, bottomNav],
+      searchInput,
+      searchResults,
       totalCountEl,
       inboxCountEl,
       inboxBtn,
@@ -418,7 +466,7 @@
       tree,
       empty,
     };
-    panel.replaceChildren(topNav, divider1, head, allBtn, inboxBtn, tree, divider2, bottomNav);
+    panel.replaceChildren(topNav, divider1, head, searchWrap, allBtn, inboxBtn, tree, divider2, bottomNav);
   }
 
   function renderPanel() {
@@ -441,15 +489,29 @@
     panelDom.inboxBtn.classList.toggle("is-active", state.showInbox);
 
     const desired = [...panelDom.staticNodes];
-    if (state.showInbox) {
-      const inboxNodes = inbox.map((c) => renderChannel(c, null));
-      reconcileChildren(panelDom.inboxList, inboxNodes);
-      desired.push(panelDom.inboxList);
+    const query = state.search.trim().toLowerCase();
+    if (query) {
+      const matched = channels.filter((c) => {
+        const path = c.folderId ? Core.folderPathText(state.library.folders, c.folderId) : "未分类";
+        return `${c.name} ${c.handle || ""} ${path}`.toLowerCase().includes(query);
+      });
+      if (matched.length) {
+        reconcileChildren(panelDom.searchResults, matched.map((c) => renderChannel(c, null)));
+      } else {
+        panelDom.searchResults.replaceChildren(h("div", { class: "tn-empty", text: "没有匹配的订阅频道" }));
+      }
+      desired.push(panelDom.searchResults);
+    } else {
+      if (state.showInbox) {
+        const inboxNodes = inbox.map((c) => renderChannel(c, null));
+        reconcileChildren(panelDom.inboxList, inboxNodes);
+        desired.push(panelDom.inboxList);
+      }
+      desired.push(panelDom.tree);
+      const treeNodes = Core.topFolders(state.library.folders).map((folder) => renderFolderNode(folder, 0, libIndex));
+      reconcileChildren(panelDom.tree, treeNodes);
+      if (channels.length === 0) desired.push(panelDom.empty);
     }
-    desired.push(panelDom.tree);
-    const treeNodes = Core.topFolders(state.library.folders).map((folder) => renderFolderNode(folder, 0, libIndex));
-    reconcileChildren(panelDom.tree, treeNodes);
-    if (channels.length === 0) desired.push(panelDom.empty);
     desired.push(...panelDom.tailNodes);
     reconcileChildren(panelDom.shell, desired);
 
@@ -517,16 +579,21 @@
       root.replaceChildren();
       return;
     }
+    const allFolders = flattenFolders(state.library.folders);
+    const q = state.moveSearch.trim().toLowerCase();
     const list = h("div", { class: "tn-modal-list" });
-    list.appendChild(
-      h(
-        "button",
-        { type: "button", class: `tn-target-row ${!channel.folderId ? "is-current" : ""}`, "data-tn-target": "" },
-        h("span", { class: "tn-folder-glyph" }, icon("inbox", 20)),
-        h("span", { class: "tn-target-name", text: "未分类" }),
-      ),
-    );
-    for (const { folder, depth } of flattenFolders(state.library.folders)) {
+    if (!q || "未分类".includes(q)) {
+      list.appendChild(
+        h(
+          "button",
+          { type: "button", class: `tn-target-row ${!channel.folderId ? "is-current" : ""}`, "data-tn-target": "" },
+          h("span", { class: "tn-folder-glyph" }, icon("inbox", 20)),
+          h("span", { class: "tn-target-name", text: "未分类" }),
+        ),
+      );
+    }
+    for (const { folder, depth } of allFolders) {
+      if (q && !Core.folderPathText(state.library.folders, folder.id).toLowerCase().includes(q)) continue;
       list.appendChild(
         h(
           "button",
@@ -534,13 +601,34 @@
             type: "button",
             class: `tn-target-row ${channel.folderId === folder.id ? "is-current" : ""}`,
             "data-tn-target": folder.id,
-            style: `--depth:${depth}`,
+            style: `--depth:${q ? 0 : depth}`,
           },
           h("span", { class: "tn-folder-glyph" }, icon("folder", 20)),
-          h("span", { class: "tn-target-name", text: folder.name }),
+          h("span", { class: "tn-target-name", text: q ? Core.folderPathText(state.library.folders, folder.id) : folder.name }),
           h("span", { class: "tn-count", text: String(Core.folderCount(state.library, folder.id)) }),
         ),
       );
+    }
+    let searchNode = null;
+    if (allFolders.length > 6) {
+      const input = h("input", {
+        type: "search",
+        class: "tn-modal-search-input",
+        placeholder: "搜索文件夹…",
+        value: state.moveSearch,
+        autocomplete: "off",
+      });
+      input.addEventListener("input", () => {
+        state.moveSearch = input.value;
+        const pos = input.selectionStart ?? input.value.length;
+        renderMoveDialog();
+        const nextInput = document.querySelector(".tn-modal-search-input");
+        if (nextInput) {
+          nextInput.focus();
+          nextInput.setSelectionRange(pos, pos);
+        }
+      });
+      searchNode = h("div", { class: "tn-modal-search" }, icon("search", 15), input);
     }
     const modal = h(
       "div",
@@ -552,6 +640,7 @@
         h("button", { type: "button", class: "tn-icon-btn", "data-tn-modal-close": "", title: "关闭", "aria-label": "关闭" }, icon("x", 18)),
       ),
       h("div", { class: "tn-modal-channel" }, avatarNode(channel), h("span", { class: "tn-modal-channel-name", text: channel.name, title: channel.name })),
+      searchNode,
       list,
     );
     const backdrop = h("div", { class: "tn-modal-backdrop", "data-tn-modal-backdrop": "" }, modal);
@@ -560,6 +649,7 @@
 
   function closeMoveDialog() {
     state.moveChannelId = null;
+    state.moveSearch = "";
     const root = document.getElementById("tubenest-modal-root");
     if (root) root.replaceChildren();
   }
@@ -596,6 +686,7 @@
     if (folderId) {
       if (state.expanded.has(folderId)) state.expanded.delete(folderId);
       else state.expanded.add(folderId);
+      saveExpandedState();
       renderPanel();
       return;
     }
@@ -625,13 +716,47 @@
       return;
     }
     if (action === "expand-all") {
-      expandAllWithItems();
-      state.showInbox = true;
+      const libIndex = Core.getLibraryIndex(state.library);
+      const nonEmpty = state.library.folders.filter((f) => (libIndex.counts.get(f.id) || 0) > 0);
+      const allExpanded = nonEmpty.length > 0 && nonEmpty.every((f) => state.expanded.has(f.id));
+      if (allExpanded) {
+        state.expanded.clear();
+        state.showInbox = false;
+      } else {
+        expandAllWithItems();
+        state.showInbox = true;
+      }
+      saveExpandedState();
       renderPanel();
     }
   }
 
+  function syncFab() {
+    if (state.hidden) {
+      if (!fabEl) {
+        fabEl = h(
+          "button",
+          { id: "tubenest-fab", type: "button", title: "打开 TubeNest 订阅文件夹", "aria-label": "打开 TubeNest 订阅文件夹" },
+          icon("folder", 16),
+          h("span", { text: "TubeNest" }),
+        );
+        fabEl.addEventListener("click", () => {
+          state.hidden = false;
+          syncPanel();
+          if (state.pendingSync) {
+            state.pendingSync = false;
+            refreshChannels(false);
+          }
+        });
+      }
+      if (!fabEl.isConnected && document.body) document.body.appendChild(fabEl);
+    } else if (fabEl && fabEl.isConnected) {
+      fabEl.remove();
+    }
+  }
+
   function syncPanel() {
+    syncFab();
     const guide = document.querySelector("ytd-guide-renderer") || nativeGuideElement();
     let panel = document.getElementById("tubenest-panel");
     if (!guide) return;
@@ -759,7 +884,7 @@
   }
 
   async function init() {
-    const res = await send({ type: "getState" });
+    const [res] = await Promise.all([send({ type: "getState" }), loadExpandedState()]);
     if (res.ok && res.state) state.library = res.state;
     ensureInitialExpanded();
     syncPanel();
@@ -788,6 +913,7 @@
     setTimeout(() => {
       if (state.hidden) return;
       syncPanel();
+      renderPanel();
       refreshChannels(false);
     }, 350);
   });
@@ -812,10 +938,7 @@
     if (event.key !== "Escape") return;
     if (state.moveChannelId) {
       closeMoveDialog();
-      return;
     }
-    state.hidden = true;
-    syncPanel();
   });
 
   init();

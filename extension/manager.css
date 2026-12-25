@@ -1295,7 +1295,7 @@ html[data-theme="dark"] .mgr-support-wrap {
 .channel-table-head,
 .channel-row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1.6fr) minmax(160px, 1fr) 90px 40px;
+  grid-template-columns: 28px 40px minmax(0, 1.6fr) minmax(160px, 1fr) 90px 40px;
   align-items: center;
   column-gap: 12px;
   padding: 0 16px;
@@ -1335,6 +1335,116 @@ html[data-theme="dark"] .mgr-support-wrap {
 
 .channel-row:hover {
   background: var(--surface-2);
+}
+
+.channel-row.is-selected {
+  background: var(--blue-soft);
+}
+
+.tn-check-cell {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.tn-row-check,
+.tn-select-all {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.tn-channel-avatar-link {
+  display: inline-grid;
+  border-radius: 50%;
+  text-decoration: none;
+}
+
+.tn-channel-link-text {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.tn-channel-link-text:hover {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+.mgr-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tn-sort-select {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tn-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--blue);
+  border-radius: 10px;
+  background: var(--blue-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.tn-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tn-mcp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.tn-mcp-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tn-banner-link {
+  color: var(--blue);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tn-banner-link:hover {
+  text-decoration: underline;
+}
+
+.tn-empty-cta {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 
 .channel-avatar {

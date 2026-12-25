@@ -3,7 +3,17 @@ name: CI & Release
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "previews/**"
+      - ".github/FUNDING.yml"
+      - "LICENSE"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "previews/**"
+      - ".github/FUNDING.yml"
+      - "LICENSE"
   workflow_dispatch:
 
 permissions:
@@ -14,8 +24,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    name: Syntax & manifest check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Run version and syntax checks
+        run: npm run check
+
   unit:
     name: Unit tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: [check]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -33,6 +56,7 @@ jobs:
 
   e2e:
     name: Browser E2E (Chrome for Testing)
+    needs: [check]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -51,7 +75,7 @@ jobs:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: node scripts/e2e-extension.mjs
       - name: Upload E2E screenshots
-        if: always()
+        if: failure() || github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
           name: e2e-previews
@@ -76,17 +100,9 @@ jobs:
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
           mkdir -p dist
-          rm -f dist/tubenest-v*.zip
+          rm -f dist/tubenest-v*.zip dist/SHA256SUMS.txt
           (cd extension && zip -qr "../dist/tubenest-v${version}.zip" .)
           unzip -l "dist/tubenest-v${version}.zip"
-          sha256sum "dist/tubenest-v${version}.zip"
-      - name: Upload extension package
-        uses: actions/upload-artifact@v7
-        with:
-          name: tubenest-extension
-          path: dist/tubenest-v*.zip
-          if-no-files-found: error
-          retention-days: 30
       - name: Set up Chrome for CRX packaging
         if: env.TUBENEST_CRX_PEM != ''
         id: setup-chrome-crx
@@ -100,13 +116,25 @@ jobs:
         run: |
           set -euo pipefail
           npm run build:crx
-          sha256sum dist/tubenest-v*.crx
-      - name: Upload CRX package
-        if: env.TUBENEST_CRX_PEM != ''
+      - name: Generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum tubenest-v* > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          {
+            echo "### Packaged Artifacts"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload extension package
         uses: actions/upload-artifact@v7
         with:
-          name: tubenest-crx
-          path: dist/tubenest-v*.crx
+          name: tubenest-release-assets
+          path: |
+            dist/tubenest-v*.zip
+            dist/tubenest-v*.crx
+            dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -114,10 +142,8 @@ jobs:
     name: Publish GitHub Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    needs: [unit, e2e, package]
+    needs: [package]
     timeout-minutes: 10
-    env:
-      TUBENEST_CRX_PEM: ${{ secrets.TUBENEST_CRX_KEY }}
     permissions:
       contents: write
     steps:
@@ -125,16 +151,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Download packaged extension
+      - name: Download packaged release assets
         uses: actions/download-artifact@v8
         with:
-          name: tubenest-extension
-          path: dist
-      - name: Download CRX package
-        if: env.TUBENEST_CRX_PEM != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: tubenest-crx
+          name: tubenest-release-assets
           path: dist
       - name: Publish release from package version
         env:
@@ -148,8 +168,10 @@ jobs:
             echo "::notice::Release ${tag} already exists; skipping publish. Bump package.json version to publish a new release."
             exit 0
           fi
-          gh release create "$tag" dist/tubenest-v* \
+          gh release create "$tag" dist/tubenest-v* dist/SHA256SUMS.txt \
             --target "$GITHUB_SHA" \
             --title "TubeNest v${version}" \
             --generate-notes
+          url="$(gh release view "$tag" --json url --jq '.url')"
+          echo "Published release: ${url}" >> "$GITHUB_STEP_SUMMARY"
           gh release view "$tag" --json url,assets --jq '{url, assets: [.assets[].name]}'

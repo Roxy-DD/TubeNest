@@ -162,3 +162,42 @@ test("AI 任务包只把未分类且未锁定的频道列为候选", () => {
   assert.equal(task.channels.find((c) => c.id === "/@3blue1brown").locked, true);
   assert.equal(task.planFormat.format, "tubenest/plan");
 });
+
+test("updateFolder 支持移动父级并拒绝循环移动", () => {
+  let state = withChannels();
+  const moved = Core.updateFolder(state, "hardware", { name: "硬件实验室", parentId: "learn" });
+  assert.equal(moved.ok, true);
+  assert.deepEqual(Core.folderPathNames(moved.state.folders, "hardware"), ["学习与知识", "硬件实验室"]);
+
+  const toRoot = Core.updateFolder(moved.state, "hardware", { parentId: null });
+  assert.equal(toRoot.ok, true);
+  assert.deepEqual(Core.folderPathNames(toRoot.state.folders, "hardware"), ["硬件实验室"]);
+
+  const child = Core.createFolder(state, "子目录", "hardware").state;
+  const childId = child.folders.find((f) => f.name === "子目录").id;
+  const cycle = Core.updateFolder(child, "hardware", { parentId: childId });
+  assert.equal(cycle.ok, false);
+  assert.match(cycle.error, /不能把文件夹移动到自身或子文件夹下/);
+});
+
+test("batchMoveChannels、batchSetLock 与 reapplyRules", () => {
+  let state = withChannels();
+  const moved = Core.batchMoveChannels(state, ["/@mystery", "/@3blue1brown"], "dev");
+  assert.equal(moved.ok, true);
+  assert.equal(moved.moved, 2);
+  assert.equal(moved.state.channels["/@mystery"].folderId, "dev");
+  assert.equal(moved.state.channels["/@3blue1brown"].folderId, "dev");
+
+  const locked = Core.batchSetLock(moved.state, ["/@mystery", "/@3blue1brown"], true);
+  assert.equal(locked.ok, true);
+  assert.equal(locked.changed, 2);
+  assert.equal(locked.state.channels["/@mystery"].locked, true);
+  assert.equal(locked.state.channels["/@3blue1brown"].locked, true);
+
+  let uncat = Core.moveChannel(state, "/@3blue1brown", null).state;
+  const reapplied = Core.reapplyRules(uncat);
+  assert.equal(reapplied.ok, true);
+  assert.equal(reapplied.matched, 1);
+  assert.equal(reapplied.state.channels["/@3blue1brown"].folderId, "science");
+  assert.equal(reapplied.state.channels["/@3blue1brown"].source, "rule");
+});

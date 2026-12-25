@@ -8,17 +8,24 @@ node_modules/
 *.crx
 tubenest-backup-*.json
 tubenest-storage-dump.json
+tubenest-ai-task-*.json
 .tubenest-*/
 
-# Build output: release zips are built and attached by GitHub Actions
+# Build output: release assets are built and attached by GitHub Actions
 dist/
 
 # Logs and temporary files
 *.log
 *.tmp
+*.bak
+
+# Python cache (icon generator)
+__pycache__/
+*.py[cod]
 
 # OS and editor files
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
+

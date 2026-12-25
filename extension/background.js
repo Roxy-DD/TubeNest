@@ -7,8 +7,11 @@ const STATE_KEY = "tubenest:state:v1";
 const AI_SETTINGS_KEY = "tubenest:ai-settings:v1";
 const AI_SECRET_KEY = "tubenest:ai-secret:v1";
 const UNDO_KEY = "tubenest:undo:v1";
+const MAX_UNDO_HISTORY = 10;
+const AI_CHUNK_SIZE = 60;
 const MCP_SETTINGS_KEY = "tubenest:mcp-settings:v1";
 const MCP_ENTRY_KEY = "tubenest:mcp-entry:v1";
+const MCP_LAST_PLAN_KEY = "tubenest:mcp-last-plan:v1";
 const DEFAULT_AI_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_AI_MODEL = "gpt-4o-mini";
 const DEFAULT_MCP_URL = "http://127.0.0.1:3737";
@@ -50,9 +53,31 @@ async function persistState(next) {
   await chrome.storage.local.set({ [STATE_KEY]: next });
 }
 
+async function readUndoStack() {
+  const data = await chrome.storage.local.get(UNDO_KEY);
+  const raw = data[UNDO_KEY];
+  if (!raw) return [];
+  if (Array.isArray(raw.stack)) return raw.stack.filter((item) => item && item.state);
+  if (raw.state) return [{ state: raw.state, label: raw.label || "上一次操作", savedAt: raw.savedAt || Date.now() }];
+  return [];
+}
+
+async function pushUndo(prevState, label = "上一次操作") {
+  const stack = await readUndoStack();
+  stack.push({ state: prevState, label, savedAt: Date.now() });
+  while (stack.length > MAX_UNDO_HISTORY) stack.shift();
+  await chrome.storage.local.set({ [UNDO_KEY]: { stack, savedAt: Date.now() } });
+}
+
+async function getUndoStatus() {
+  const stack = await readUndoStack();
+  const last = stack[stack.length - 1] || null;
+  return { count: stack.length, lastLabel: last?.label || "", savedAt: last?.savedAt || null };
+}
+
 async function saveState(next, options = {}) {
   if (options.undo && stateCache) {
-    await chrome.storage.local.set({ [UNDO_KEY]: { state: stateCache, savedAt: Date.now() } });
+    await pushUndo(stateCache, typeof options.undo === "string" ? options.undo : "上一次操作");
   }
   await persistState(next);
   return next;
@@ -63,7 +88,10 @@ function mutate(fn, options = {}) {
     const state = await loadState();
     const result = fn(state);
     if (!result || !result.ok) return result || { ok: false, error: "操作失败" };
-    if (result.state && result.state !== state) result.state = await saveState(result.state, options);
+    if (result.state && result.state !== state) {
+      const undoLabel = typeof options.undo === "function" ? options.undo(result) : options.undo;
+      result.state = await saveState(result.state, { ...options, undo: undoLabel });
+    }
     return result;
   });
 }
@@ -165,6 +193,18 @@ async function executeMcpCommand(command) {
       ...(command.payload || {}),
       type: command.type,
     });
+    if (command.type === "applyPlan" && response?.ok) {
+      try {
+        await chrome.storage.local.set({
+          [MCP_LAST_PLAN_KEY]: {
+            applied: response.applied ?? 0,
+            createdFolders: response.createdFolders ?? 0,
+            skippedLocked: response.skippedLocked ?? 0,
+            at: Date.now(),
+          },
+        });
+      } catch {}
+    }
     const { state: _state, ...rest } = response || {};
     return { id: command.id, ...rest };
   } catch (err) {
@@ -295,15 +335,18 @@ async function saveAiSettings(payload = {}) {
   return { ok: true, settings: await getPublicAiSettings() };
 }
 
-async function testAi() {
-  const creds = await getAiCredentials();
-  if (!creds.apiKey) return { ok: false, error: "尚未保存 API Key" };
+async function testAi(payload = {}) {
+  const saved = await getAiCredentials();
+  const baseUrl = payload.baseUrl ? normalizeBaseUrl(payload.baseUrl) : saved.baseUrl;
+  const apiKey = typeof payload.apiKey === "string" && payload.apiKey.trim() ? payload.apiKey.trim() : saved.apiKey;
+  if (!baseUrl) return { ok: false, error: "请输入有效的 HTTPS 接口地址（本机可用 http://localhost 或 http://127.0.0.1）" };
+  if (!apiKey) return { ok: false, error: "尚未填写或保存 API Key" };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
-    const res = await fetch(endpoint(creds.baseUrl, "/models"), {
+    const res = await fetch(endpoint(baseUrl, "/models"), {
       method: "GET",
-      headers: { Authorization: `Bearer ${creds.apiKey}` },
+      headers: { Authorization: `Bearer ${apiKey}` },
       signal: ctrl.signal,
     });
     if (!res.ok) {
@@ -364,19 +407,8 @@ function buildAiPrompt(state, candidates) {
   ].join("\n");
 }
 
-async function aiSuggest(payload = {}) {
-  const creds = await getAiCredentials();
-  if (!creds.apiKey) return { ok: false, error: "请先在 AI 设置中配置 API Key" };
-  const state = await loadState();
-  let candidates = Object.values(state.channels).filter((c) => !c.locked);
-  if (Array.isArray(payload.channelIds) && payload.channelIds.length) {
-    const wanted = new Set(payload.channelIds);
-    candidates = candidates.filter((c) => wanted.has(c.id));
-  } else {
-    candidates = candidates.filter((c) => !c.folderId);
-  }
-  if (!candidates.length) return { ok: false, error: "没有可整理的未分类频道" };
-  const prompt = buildAiPrompt(state, candidates);
+async function requestAiChunk(creds, state, chunk) {
+  const prompt = buildAiPrompt(state, chunk);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60000);
   try {
@@ -408,13 +440,68 @@ async function aiSuggest(payload = {}) {
     if (!plan) return { ok: false, error: "模型没有返回可解析的分类方案" };
     const checked = Core.validatePlan(state, plan);
     if (!checked.ok) return { ok: false, error: checked.error, plan };
-    return { ok: true, plan, candidateCount: candidates.length };
+    return { ok: true, plan: checked.plan };
   } catch (err) {
     if (err?.name === "AbortError") return { ok: false, error: "模型请求超时（60 秒）" };
     return { ok: false, error: err?.message || String(err) };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function aiSuggest(payload = {}) {
+  const creds = await getAiCredentials();
+  if (!creds.apiKey) return { ok: false, error: "请先在 AI 设置中配置 API Key" };
+  const state = await loadState();
+  let candidates = Object.values(state.channels).filter((c) => !c.locked);
+  if (Array.isArray(payload.channelIds) && payload.channelIds.length) {
+    const wanted = new Set(payload.channelIds);
+    candidates = candidates.filter((c) => wanted.has(c.id));
+  } else {
+    candidates = candidates.filter((c) => !c.folderId);
+  }
+  if (!candidates.length) return { ok: false, error: "没有可整理的未分类频道" };
+  const chunks = [];
+  for (let i = 0; i < candidates.length; i += AI_CHUNK_SIZE) {
+    chunks.push(candidates.slice(i, i + AI_CHUNK_SIZE));
+  }
+  if (chunks.length === 1) {
+    const single = await requestAiChunk(creds, state, chunks[0]);
+    if (!single.ok) return single;
+    return { ok: true, plan: single.plan, candidateCount: candidates.length, batches: 1 };
+  }
+  const mergedNewFolders = [];
+  const mergedAssignments = [];
+  const seenAssignments = new Set();
+  const existingIds = new Set(state.folders.map((f) => f.id));
+  const usedTempIds = new Set();
+  for (let i = 0; i < chunks.length; i++) {
+    const result = await requestAiChunk(creds, state, chunks[i]);
+    if (!result.ok) return { ...result, error: `第 ${i + 1}/${chunks.length} 批分析失败：${result.error}` };
+    const remap = new Map();
+    for (const folder of result.plan.newFolders) {
+      let tempId = folder.tempId;
+      while (usedTempIds.has(tempId) || existingIds.has(tempId)) {
+        tempId = `b${i + 1}_${folder.tempId}_${Math.random().toString(36).slice(2, 5)}`;
+      }
+      usedTempIds.add(tempId);
+      remap.set(folder.tempId, tempId);
+    }
+    for (const folder of result.plan.newFolders) {
+      const parentId = folder.parentId ? remap.get(folder.parentId) || folder.parentId : null;
+      mergedNewFolders.push({ tempId: remap.get(folder.tempId), name: folder.name, parentId });
+    }
+    for (const assignment of result.plan.assignments) {
+      if (seenAssignments.has(assignment.channelId)) continue;
+      seenAssignments.add(assignment.channelId);
+      const folderId = assignment.folderId === null ? null : remap.get(assignment.folderId) || assignment.folderId;
+      mergedAssignments.push({ channelId: assignment.channelId, folderId });
+    }
+  }
+  const plan = { format: "tubenest/plan", version: 1, newFolders: mergedNewFolders, assignments: mergedAssignments };
+  const checked = Core.validatePlan(state, plan);
+  if (!checked.ok) return { ok: false, error: checked.error, plan };
+  return { ok: true, plan: checked.plan, candidateCount: candidates.length, batches: chunks.length };
 }
 
 async function handleMessage(message) {
@@ -434,31 +521,74 @@ async function handleMessage(message) {
       return mutate((state) => Core.createFolder(state, message.name, message.parentId || null));
     }
     case "renameFolder": {
-      return mutate((state) => Core.renameFolder(state, message.id, message.name));
+      return mutate((state) => Core.renameFolder(state, message.id, message.name), { undo: "重命名文件夹" });
+    }
+    case "updateFolder": {
+      return mutate(
+        (state) =>
+          Core.updateFolder(state, message.id, {
+            ...(message.name !== undefined ? { name: message.name } : {}),
+            ...(message.parentId !== undefined ? { parentId: message.parentId } : {}),
+          }),
+        { undo: "编辑文件夹" },
+      );
     }
     case "deleteFolder": {
-      return mutate((state) => Core.deleteFolder(state, message.id), { undo: true });
+      return mutate((state) => Core.deleteFolder(state, message.id), { undo: "删除文件夹" });
     }
     case "moveChannel": {
-      return mutate((state) => Core.moveChannel(state, message.channelId, message.folderId || null));
+      return mutate((state) => Core.moveChannel(state, message.channelId, message.folderId || null), { undo: "移动频道" });
+    }
+    case "batchMoveChannels": {
+      return mutate((state) => Core.batchMoveChannels(state, message.channelIds, message.folderId || null), {
+        undo: (r) => `批量移动 ${r.moved || 0} 个频道`,
+      });
+    }
+    case "batchSetLock": {
+      return mutate((state) => Core.batchSetLock(state, message.channelIds, Boolean(message.locked)), {
+        undo: (r) => (message.locked ? `批量锁定 ${r.changed || 0} 个频道` : `批量解锁 ${r.changed || 0} 个频道`),
+      });
+    }
+    case "reapplyRules": {
+      return mutate((state) => Core.reapplyRules(state), {
+        undo: (r) => `规则分类 ${r.matched || 0} 个频道`,
+      });
     }
     case "setLock": {
-      return mutate((state) => Core.setLock(state, message.channelId, Boolean(message.locked)));
+      return mutate((state) => Core.setLock(state, message.channelId, Boolean(message.locked)), {
+        undo: message.locked ? "锁定频道" : "解锁频道",
+      });
     }
     case "applyPlan": {
-      return mutate((state) => Core.applyPlan(state, message.plan), { undo: true });
+      return mutate((state) => Core.applyPlan(state, message.plan), {
+        undo: (r) => `应用分类方案（${r.applied || 0} 个频道）`,
+      });
     }
     case "importLibrary": {
-      return mutate((state) => Core.mergeLibrary(state, message.data, message.mode === "replace" ? "replace" : "merge"), { undo: true });
+      return mutate((state) => Core.mergeLibrary(state, message.data, message.mode === "replace" ? "replace" : "merge"), {
+        undo: message.mode === "replace" ? "替换导入备份" : "合并导入备份",
+      });
+    }
+    case "getUndoStatus": {
+      return { ok: true, ...(await serial(getUndoStatus)) };
     }
     case "undo": {
       return serial(async () => {
-        const data = await chrome.storage.local.get(UNDO_KEY);
-        if (!data[UNDO_KEY]?.state) return { ok: false, error: "没有可撤销的操作" };
-        const restored = Core.normalizeState(data[UNDO_KEY].state);
-        await chrome.storage.local.remove(UNDO_KEY);
+        const stack = await readUndoStack();
+        if (!stack.length) return { ok: false, error: "没有可撤销的操作" };
+        const popped = stack.pop();
+        const restored = Core.normalizeState(popped.state);
+        if (stack.length) await chrome.storage.local.set({ [UNDO_KEY]: { stack, savedAt: Date.now() } });
+        else await chrome.storage.local.remove(UNDO_KEY);
         await persistState(restored);
-        return { ok: true, state: restored };
+        const last = stack[stack.length - 1] || null;
+        return {
+          ok: true,
+          state: restored,
+          undoneLabel: popped.label || "上一次操作",
+          undoCount: stack.length,
+          lastUndoLabel: last?.label || "",
+        };
       });
     }
     case "getAiSettings": {
@@ -468,10 +598,14 @@ async function handleMessage(message) {
       return saveAiSettings(message);
     }
     case "testAi": {
-      return testAi();
+      return testAi(message);
     }
     case "aiSuggest": {
       return aiSuggest(message);
+    }
+    case "clearMcpLastPlan": {
+      await chrome.storage.local.remove(MCP_LAST_PLAN_KEY);
+      return { ok: true };
     }
     case "openManager": {
       return openManagerTab();

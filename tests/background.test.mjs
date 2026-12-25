@@ -263,3 +263,70 @@ test("MCP 设置：保存与清除通用的 MCP 服务路径，不写死本机�
   assert.equal(cleared.settings.entry, "");
   assert.equal("tubenest:mcp-entry:v1" in harness.store, false, "空路径会被清除");
 });
+
+test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async () => {
+  const harness = createHarness(async (url, options) => {
+    if (String(url).endsWith("/models")) {
+      return {
+        ok: options.headers.Authorization === "Bearer sk-unsaved",
+        status: options.headers.Authorization === "Bearer sk-unsaved" ? 200 : 401,
+        async json() { return { data: [{ id: "m1" }, { id: "m2" }] }; },
+        async text() { return ""; },
+      };
+    }
+    const body = JSON.parse(options.body);
+    const matches = [...body.messages[1].content.matchAll(/- channelId=(\/[^\s|]+)/g)].map((m) => m[1]);
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  format: "tubenest/plan",
+                  version: 1,
+                  newFolders: [],
+                  assignments: matches.map((id) => ({ channelId: id, folderId: "ai" })),
+                }),
+              },
+            },
+          ],
+        });
+      },
+      async json() { return {}; },
+    };
+  });
+
+  // 未保存凭据测试连接
+  const tested = await harness.send({ type: "testAi", baseUrl: "https://preview.example/v1", apiKey: "sk-unsaved" });
+  assert.equal(tested.ok, true);
+  assert.equal(tested.modelCount, 2);
+
+  // 多步撤销栈
+  const many = Array.from({ length: 65 }, (_, i) => ({ name: `神秘频道${i}`, href: `/@m${i}` }));
+  await harness.send({ type: "syncChannels", channels: many });
+  await harness.send({ type: "batchMoveChannels", channelIds: ["/@m0", "/@m1"], folderId: "dev" });
+  await harness.send({ type: "setLock", channelId: "/@m0", locked: true });
+  const status1 = await harness.send({ type: "getUndoStatus" });
+  assert.equal(status1.count, 2);
+  assert.match(status1.lastLabel, /锁定/);
+
+  const undo1 = await harness.send({ type: "undo" });
+  assert.equal(undo1.ok, true);
+  assert.equal(undo1.state.channels["/@m0"].locked, false);
+  assert.equal(undo1.undoCount, 1);
+
+  const undo2 = await harness.send({ type: "undo" });
+  assert.equal(undo2.ok, true);
+  assert.equal(undo2.state.channels["/@m0"].folderId, null);
+  assert.equal(undo2.undoCount, 0);
+
+  // 65 个未分类频道应自动拆成 2 批请求
+  await harness.send({ type: "saveAiSettings", baseUrl: "https://preview.example/v1", model: "m1", apiKey: "sk-unsaved" });
+  const suggest = await harness.send({ type: "aiSuggest" });
+  assert.equal(suggest.ok, true);
+  assert.equal(suggest.batches, 2);
+  assert.equal(suggest.plan.assignments.length, 65);
+});
