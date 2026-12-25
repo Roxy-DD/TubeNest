@@ -202,7 +202,16 @@ try {
   })()`);
   await navigate(`chrome-extension://${extensionId}/manager.html`);
   await waitFor("document.querySelector('.mgr-page-head h1')?.textContent === '全部频道'", "整理中心首屏");
-  assert((await evaluate("Boolean(document.querySelector('#lang-select'))")) === true, "整理中心显示语言切换器");
+  const langInfoZh = await evaluate(`JSON.stringify({
+    label: document.querySelector('.mgr-lang-label')?.textContent,
+    selected: document.querySelector('#lang-select')?.selectedOptions?.[0]?.textContent,
+    options: Array.from(document.querySelectorAll('#lang-select option')).map((el) => el.textContent),
+  })`);
+  assert(Boolean(await evaluate("document.querySelector('#lang-select')")), "整理中心显示语言切换器");
+  const zhLang = JSON.parse(langInfoZh);
+  assert(zhLang.label === "界面语言", "语言切换器带有明确的「界面语言」可见标签");
+  assert(zhLang.selected === "简体中文", "当前生效的语言选项为简体中文");
+  assert(zhLang.options.join("|") === "自动（跟随浏览器）|简体中文|English", "语言下拉选项名称清晰可辨");
   assert((await evaluate("document.querySelector('.mgr-brand-name')?.textContent")) === "TubeNest", "整理中心以扩展页面加载");
   const supportInfo = await evaluate(`(() => {
     const link = document.querySelector('.mgr-support-btn');
@@ -742,6 +751,9 @@ try {
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await waitFor("document.querySelector('.mgr-page-head h1')?.textContent === 'All channels'", "整理中心切换到英文界面", 5000);
+  const langInfoEn = await evaluate(`JSON.stringify({ label: document.querySelector('.mgr-lang-label')?.textContent, selected: document.querySelector('#lang-select')?.selectedOptions?.[0]?.textContent })`);
+  const enLang = JSON.parse(langInfoEn);
+  assert(enLang.label === "Language" && enLang.selected === "English", "语言标签与选项随界面语言切换为英文");
   const enLabels = await evaluate(`JSON.stringify({
     ai: document.querySelector('.mgr-ai-button span')?.textContent,
     filters: Array.from(document.querySelectorAll('.filter-tabs button')).map((el) => el.textContent.trim()),

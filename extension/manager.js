@@ -44,6 +44,7 @@
     uploadFile: ["M12 21V9", "m7 14 5-5 5 5", "M4 3h16"],
     key: ["M14.5 4a5.5 5.5 0 1 1-4.8 8.2L4 18v2h2v-2h2v-2h2l1.2-1.2A5.5 5.5 0 0 1 14.5 4Z", "M16 8h.01"],
     mcp: ["M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z", "M8 9h8M8 13h8M8 17h4"],
+    language: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z", "M3 12h18", "M12 3a14 14 0 0 1 0 18", "M12 3a14 14 0 0 0 0 18"],
     user: ["M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z", "M4 21a8 8 0 0 1 16 0"],
   };
 
@@ -252,11 +253,15 @@
         </label>
         <div class="mgr-topbar-actions">
           ${undoBtn}
-          <select id="lang-select" class="tn-sort-select tn-lang-select" title="${esc(t("langTitle"))}" aria-label="${esc(t("langTitle"))}">
-            <option value="auto" ${langPref === "auto" ? "selected" : ""}>${esc(t("langAuto"))}</option>
-            <option value="zh-CN" ${langPref === "zh-CN" ? "selected" : ""}>${esc(t("langZh"))}</option>
-            <option value="en" ${langPref === "en" ? "selected" : ""}>${esc(t("langEn"))}</option>
-          </select>
+          <label class="mgr-lang-wrap" title="${esc(t("langTitle"))}">
+            ${icon("language", 16)}
+            <span class="mgr-lang-label">${esc(t("languageLabel"))}</span>
+            <select id="lang-select" class="tn-sort-select tn-lang-select" title="${esc(t("langTitle"))}" aria-label="${esc(t("langTitle"))}">
+              <option value="auto" ${langPref === "auto" ? "selected" : ""}>${esc(t("langAuto"))}</option>
+              <option value="zh-CN" ${langPref === "zh-CN" ? "selected" : ""}>${esc(t("langZh"))}</option>
+              <option value="en" ${langPref === "en" ? "selected" : ""}>${esc(t("langEn"))}</option>
+            </select>
+          </label>
           ${
             supportHidden
               ? ""
