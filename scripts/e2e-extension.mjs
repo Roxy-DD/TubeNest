@@ -604,8 +604,10 @@ try {
   await waitFor("Boolean(document.querySelector('#mcp-enabled')) && Boolean(document.querySelector('.tn-mcp-guide'))", "切换到 MCP 外部 AI 设置");
   assert((await evaluate("document.querySelector('.tn-ai-mode.is-active')?.dataset.mode")) === "mcp", "MCP 标签高亮并显示桥接配置");
   const mcpConfigText = await evaluate("document.querySelector('#mcp-config-code')?.textContent || ''");
-  assert(mcpConfigText.includes('"mcpServers"') && mcpConfigText.includes('"tubenest"') && mcpConfigText.includes("mcp-server") && mcpConfigText.includes("server.mjs"), "MCP 标签提供可直接复制的配置代码");
-  assert(!mcpConfigText.includes("D:\\\\work") && !mcpConfigText.includes("youtuberlister"), "MCP 默认配置不包含任何本机硬编码路径");
+  const mcpDefaultConfig = JSON.parse(mcpConfigText);
+  assert(mcpDefaultConfig.mcpServers?.tubenest?.command === "npx" && mcpDefaultConfig.mcpServers.tubenest.args?.join("|") === "-y|--allow-remote=all|https://github.com/Roxy-DD/TubeNest/releases/latest/download/tubenest-mcp.tgz", "MCP 默认配置使用 npx 从 GitHub Release 自动获取，无需本地路径");
+  assert(!mcpConfigText.includes("mcp-server/server.mjs") && !mcpConfigText.includes("D:\\\\work") && !mcpConfigText.includes("youtuberlister"), "MCP 默认配置不包含本机硬编码路径或本地文件名");
+  assert((await evaluate("document.querySelector('.tn-mcp-advanced')?.open === false && document.querySelector('.tn-mcp-advanced summary')?.textContent.includes('高级')")) === true, "本地 server.mjs 路径默认折叠在高级选项里");
   const customMcpEntry = "C:\\Tools\\TubeNest\\mcp-server\\server.mjs";
   const savedEntry = await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:false, url:'http://127.0.0.1:3737', entry:${JSON.stringify(customMcpEntry)}})`);
   assert(savedEntry.ok && savedEntry.settings.entry === customMcpEntry, "MCP 服务路径可保存到扩展设置");
@@ -615,6 +617,13 @@ try {
     "MCP 配置代码使用用户填写的通用服务路径",
   );
   assert((await evaluate("document.querySelector('#mcp-entry')?.value")) === customMcpEntry, "MCP 设置表单回显已保存的服务路径");
+  assert((await evaluate("JSON.parse(document.querySelector('#mcp-config-code').textContent).mcpServers.tubenest.command")) === "node" && (await evaluate("document.querySelector('.tn-mcp-advanced')?.open")) === true, "手动本地路径作为高级兜底自动展开并使用 node 启动");
+  await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:false, url:'http://127.0.0.1:3737', entry:''})`);
+  await evaluate("document.querySelector('[data-action=\"refresh-mcp\"]').click()");
+  await waitFor(
+    `(() => { try { const c = JSON.parse(document.querySelector('#mcp-config-code').textContent).mcpServers.tubenest; return c.command === 'npx' && c.args.includes('--allow-remote=all') && c.args.at(-1).endsWith('/releases/latest/download/tubenest-mcp.tgz') && document.querySelector('.tn-mcp-advanced')?.open === false; } catch { return false; } })()`,
+    "清空手动路径后恢复 npx 默认配置",
+  );
   await evaluate("document.querySelector('[data-action=\"close-modal\"]').click()");
 
   const enabledMcp = await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:true, url:'http://127.0.0.1:${mcpPort}'})`);

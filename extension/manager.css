@@ -2529,6 +2529,31 @@ html[data-theme="dark"] .mgr-text-btn.is-danger:hover {
   background: var(--surface-2);
 }
 
+.tn-mcp-advanced {
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.tn-mcp-advanced summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.tn-mcp-advanced[open] summary {
+  margin-bottom: 8px;
+  color: var(--text);
+}
+
+.tn-mcp-advanced .tn-plan-note {
+  margin-top: 6px;
+}
+
 .tn-mcp-config-head {
   display: flex;
   align-items: center;

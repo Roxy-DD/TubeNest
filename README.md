@@ -91,21 +91,31 @@ cd TubeNest
 4. 点击「开始分析」，确认预览方案后点击「应用」。
 
 ### 方式二：MCP 外部 AI
-1. 在整理中心打开「AI 整理」→「MCP 外部 AI」，填写本机 `mcp-server/server.mjs` 的绝对路径到「MCP 服务路径」，勾选「启用本地 MCP 桥接」并点击「保存并连接」；
-2. 复制页面自动生成的 MCP JSON 配置，加入 Claude Code / Cursor / Windsurf 等 AI IDE：
+
+> 只需要本机安装 **Node.js 22+（自带 npx）**；不需要另外下载或解压 MCP 服务，也不需要填写文件夹路径。MCP 服务以 `tubenest-mcp.tgz` 形式随同一个 GitHub Release 发布，由 `npx` 自动获取并缓存。Chrome 扩展包（zip / CRX）只包含浏览器扩展本体，浏览器沙箱不允许扩展启动 Node 进程；这是 Chrome 平台限制，不是漏打包。
+
+1. 在整理中心打开「AI 整理」→「MCP 外部 AI」，勾选「启用本地 MCP 桥接」并点击「保存并连接」；
+2. 复制页面生成的 MCP JSON 配置，加入 Claude Code / Cursor / Windsurf 等 AI IDE：
 
 ```json
 {
   "mcpServers": {
     "tubenest": {
-      "command": "node",
-      "args": ["C:\\path\\to\\TubeNest\\mcp-server\\server.mjs"]
+      "command": "npx",
+      "args": [
+        "-y",
+        "--allow-remote=all",
+        "https://github.com/Roxy-DD/TubeNest/releases/latest/download/tubenest-mcp.tgz"
+      ]
     }
   }
 }
 ```
 
-   若 IDE 找不到 `node`，将 `command` 替换为 Node 可执行文件的绝对路径。默认端口 `3737` 若被占用，可通过环境变量 `TUBENEST_MCP_PORT` 修改并在扩展设置中填写相同地址。
+   - `--allow-remote=all` 用于 npm 12+ 显式允许从远程 tarball URL 安装（npm 10/11 也兼容）；不需要 npm 账号或发布 token。
+   - `latest/download/tubenest-mcp.tgz` 始终跟随最新正式版；首次启动需要联网下载，之后由 npm 缓存。需要固定版本时，把 URL 换成 `releases/download/vX.Y.Z/tubenest-mcp.tgz`（每个 Release 同时提供固定名与 `tubenest-mcp-vX.Y.Z.tgz`）。
+   - 若 Windows IDE 找不到 `npx`，可把 `command` 改成 `npx.cmd` 或 Node 安装目录下 `npx-cli.js` 的绝对路径。
+   - 离线、自备构建或旧用户可在「高级：改用本地 server.mjs」中填写绝对路径，配置会自动切回 `node <绝对路径>` 启动；留空即恢复 `npx` 自动获取。默认端口 `3737` 若被占用，可通过环境变量 `TUBENEST_MCP_PORT` 修改并在扩展设置中填写相同地址。
 3. 在 AI IDE 中直接说「整理我的 YouTube 订阅」。
 
 可用 MCP 工具：
@@ -159,6 +169,7 @@ TubeNest/
 │   ├── e2e-extension.mjs      # 真实 youtube.com 浏览器 E2E 测试
 │   ├── benchmark-performance.mjs  # 共享逻辑热路径性能基准
 │   ├── benchmark-browser.mjs  # Chrome/Edge 端到端渲染、DOM 与搜索性能基准
+│   ├── pack-mcp.mjs           # 生成 npx 可直接运行的 MCP npm tarball
 │   ├── pack-crx.mjs           # CRX3 签名打包脚本
 │   ├── generate-icons.py      # 图标生成脚本（Pillow + numpy）
 │   └── inspect-youtube.mjs    # 开发诊断：检查真实 YouTube DOM 结构
@@ -194,7 +205,7 @@ npm run build:crx  # 本地打包签名 CRX3（需本机 Chrome / Edge）
 1. **check**：执行 `npm run check`（package/manifest/MCP 版本一致、manifest 引用文件、locale、i18n 中英文 key 对齐与全量语法）并运行 `npm run bench` 冒烟；
 2. **unit**：在 Ubuntu 与 Windows 上运行 Node 22 单元测试；
 3. **e2e**：在 Ubuntu Chrome for Testing 上运行真实 YouTube 扩展 E2E 与 `npm run bench:browser`（仅在失败或 push 到 `main` 时上传截图）；
-4. **package**：打包 `tubenest-v<version>.zip`（配置 `TUBENEST_CRX_KEY` secret 时同时签出 `.crx`），生成 `SHA256SUMS.txt` 并写入运行摘要；
+4. **package**：打包 `tubenest-v<version>.zip`、`tubenest-mcp.tgz` 与固定版本 `tubenest-mcp-v<version>.tgz`（配置 `TUBENEST_CRX_KEY` secret 时同时签出 `.crx`），生成 `SHA256SUMS.txt` 并写入运行摘要；
 5. **release**：仅对 `main` 的 push 执行，当 `v<version>` 标签尚不存在时自动发布 GitHub Release 并附加全部产物与校验和。
 
 ## 性能基准

@@ -12,6 +12,7 @@
   const SUPPORT_URL = "https://ifdian.net/a/Roxy-DD";
   const SUPPORT_HIDDEN_KEY = "tubenest-support-hidden";
   const MCP_NODE_COMMAND = "node";
+  const MCP_PACKAGE_URL = "https://github.com/Roxy-DD/TubeNest/releases/latest/download/tubenest-mcp.tgz";
   let mcpEntry = "";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -86,13 +87,13 @@
   }
 
   function mcpConfigText(entry = mcpEntry) {
+    const server = entry
+      ? { command: MCP_NODE_COMMAND, args: [entry] }
+      : { command: "npx", args: ["-y", "--allow-remote=all", MCP_PACKAGE_URL] };
     return JSON.stringify(
       {
         mcpServers: {
-          tubenest: {
-            command: MCP_NODE_COMMAND,
-            args: [entry || t("defaultMcpEntry")],
-          },
+          tubenest: server,
         },
       },
       null,
@@ -881,11 +882,15 @@
           } else {
             const status = mcpSettings.connected
               ? `<div class="tn-modal-notice">${esc(t("mcpConnectedNotice"))}</div>`
-              : `<div class="tn-mcp-status">${icon("info", 16)}<span>${t("mcpDisconnectedNotice", { cmd: "node mcp-server/server.mjs" })}</span></div>`;
+              : `<div class="tn-mcp-status">${icon("info", 16)}<span>${esc(t("mcpDisconnectedNotice"))}</span></div>`;
             body = `${status}
               <label class="tn-check-row"><input id="mcp-enabled" type="checkbox" ${mcpSettings.enabled ? "checked" : ""}/><span>${esc(t("enableMcpBridge"))}</span></label>
         <label class="tn-field"><span>${esc(t("bridgeAddress"))}</span><input id="mcp-url" type="text" value="${esc(mcpSettings.url)}" placeholder="http://127.0.0.1:3737" spellcheck="false" /></label>
-        <label class="tn-field"><span>${esc(t("mcpServerPath"))}</span><input id="mcp-entry" type="text" value="${esc(mcpSettings.entry || "")}" placeholder="${esc(t("defaultMcpEntry"))}" spellcheck="false" /></label>
+              <details class="tn-mcp-advanced" ${mcpSettings.entry ? "open" : ""}>
+                <summary>${esc(t("mcpAdvancedToggle"))}</summary>
+                <label class="tn-field"><span>${esc(t("mcpServerPath"))}</span><input id="mcp-entry" type="text" value="${esc(mcpSettings.entry || "")}" placeholder="${t("defaultMcpEntry")}" spellcheck="false" /></label>
+                <p class="tn-plan-note">${esc(t("mcpManualPathHint"))}</p>
+              </details>
               <div class="tn-ai-actions">
                 <button type="button" class="ghost-button" data-action="refresh-mcp">${esc(t("refreshStatus"))}</button>
                 <button type="button" class="yt-filled-button" data-action="save-mcp">${esc(t("saveAndConnect"))}</button>
@@ -897,6 +902,7 @@
               </div>`;
             body += `<div class="tn-mcp-config">
                 <div class="tn-mcp-config-head"><strong>${esc(t("mcpConfigTitle"))}</strong><button type="button" class="tn-copy-btn" data-action="copy-mcp-config">${esc(t("copyConfig"))}</button></div>
+                <p class="tn-plan-note">${esc(t("mcpAutoHint"))}</p>
                 <pre><code id="mcp-config-code">${esc(mcpConfigText())}</code></pre>
                 <p class="tn-plan-note">${t("mcpConfigHint")}</p>
               </div>`;
@@ -998,7 +1004,7 @@
     else ui.modal.error = res.error || t("loadSettingsFailed");
     if (mcpRes.ok) {
       ui.modal.mcpSettings = mcpRes.settings;
-      mcpEntry = mcpRes.settings.entry || t("defaultMcpEntry");
+      mcpEntry = mcpRes.settings.entry || "";
     }
     if (!preferredMode) {
       ui.modal.mode = ui.modal.settings?.hasKey ? "api" : ui.modal.mcpSettings?.connected || ui.modal.mcpSettings?.enabled ? "mcp" : "api";
@@ -1014,7 +1020,7 @@
     if (ui.modal !== modal) return;
     if (res.ok) {
       modal.mcpSettings = res.settings;
-      mcpEntry = res.settings.entry || t("defaultMcpEntry");
+      mcpEntry = res.settings.entry || "";
       if (showSaved) {
         modal.error = null;
         modal.notice = t("mcpSettingsSaved");
@@ -1361,7 +1367,7 @@
         return;
       }
       ui.modal.mcpSettings = res.settings;
-      mcpEntry = res.settings.entry || t("defaultMcpEntry");
+      mcpEntry = res.settings.entry || "";
       ui.modal.error = null;
       ui.modal.notice = t("mcpSettingsSaved");
       renderModal();
@@ -1371,7 +1377,7 @@
         const latest = await send({ type: "getMcpSettings" });
         if (latest.ok && ui.modal && ui.modal.type === "ai" && ui.modal.mode === "mcp") {
           ui.modal.mcpSettings = latest.settings;
-          mcpEntry = latest.settings.entry || t("defaultMcpEntry");
+          mcpEntry = latest.settings.entry || "";
           renderModal();
         }
       }, 1800);

@@ -46,18 +46,26 @@ Icon previews across light/dark backgrounds and 16–128px sizes are available i
 
 ## MCP Integration
 
-Add TubeNest to your AI IDE MCP configuration (the Manager's MCP tab generates this JSON with your saved path):
+The extension package (zip / CRX) contains only the browser extension; Chrome's sandbox does not allow extensions to spawn Node processes. The MCP server is published as `tubenest-mcp.tgz` in the same GitHub Release and fetched automatically by `npx` — no manual download, no npm account, and no local folder path. You only need Node.js 22+ (with `npx`) installed.
+
+Open **AI Organize → MCP External AI**, enable the local bridge, and copy the generated config:
 
 ```json
 {
   "mcpServers": {
     "tubenest": {
-      "command": "node",
-      "args": ["/path/to/TubeNest/mcp-server/server.mjs"]
+      "command": "npx",
+      "args": [
+        "-y",
+        "--allow-remote=all",
+        "https://github.com/Roxy-DD/TubeNest/releases/latest/download/tubenest-mcp.tgz"
+      ]
     }
   }
 }
 ```
+
+`--allow-remote=all` explicitly permits remote tarball URLs on npm 12+ (also works on npm 10/11). Pin a release by replacing the URL with `https://github.com/Roxy-DD/TubeNest/releases/download/vX.Y.Z/tubenest-mcp.tgz`. For offline or custom local builds, expand **Advanced: use a local server.mjs instead** in the MCP tab to switch back to `node <absolute-path>`.
 
 ## Development
 

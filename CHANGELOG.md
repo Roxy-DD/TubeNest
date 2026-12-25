@@ -4,6 +4,33 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-26
+
+### 新增
+- **MCP 服务零路径安装（GitHub Release + npx）**：`npm run pack:mcp` 生成标准 npm tarball，随同一个 GitHub Release 发布 `tubenest-mcp.tgz`（latest 固定名）和 `tubenest-mcp-v<version>.tgz`（固定版本）。无需 npm 账号、无需手动下载或填写 `mcp-server/server.mjs` 路径。
+- 整理中心「MCP 外部 AI」默认配置改为：
+  ```json
+  {
+    "mcpServers": {
+      "tubenest": {
+        "command": "npx",
+        "args": [
+          "-y",
+          "--allow-remote=all",
+          "https://github.com/Roxy-DD/TubeNest/releases/latest/download/tubenest-mcp.tgz"
+        ]
+      }
+    }
+  }
+  ```
+  `--allow-remote=all` 使配置兼容 npm 12+ 对远程 tarball 的默认限制，并已在 npm 10.9.2 / 11.6.2 / 12.2.3 下实测通过远程 URL 启动 MCP（initialize + tools/list 返回 6 个工具）。
+- 本地 `server.mjs` 路径被折叠到「高级：改用本地 server.mjs（可选）」中，仅作为离线/自备构建/旧用户兜底；留空即恢复 `npx` 自动获取。
+
+### 工程
+- GitHub Actions `package` 阶段新增 `npm run pack:mcp`，artifactId 为 `tubenest-release-assets`，同时上传扩展 zip/crx、两个 MCP tarball 与包含全部产物的 `SHA256SUMS.txt`；`release` 阶段一并附加到 Release。
+- i18n 增加 3 个 key（212 个中英文 key 对齐）；新增 E2E 断言验证 npx 默认配置、无本机路径、高级折叠与手动路径回退/清空恢复。
+- README / README.en / CONTRIBUTING 更新：明确 Chrome 扩展包不包含 MCP 服务（浏览器沙箱限制），MCP 服务由 Release tarball + npx 提供；修正之前未说明 MCP 获取方式的文档遗漏。
+
 ## [1.6.1] - 2026-12-26
 
 ### 改进

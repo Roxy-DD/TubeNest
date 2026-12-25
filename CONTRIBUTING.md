@@ -28,6 +28,9 @@ npm run bench
 # 在真实 Chrome/Edge 中测量整理中心首屏、DOM、搜索与筛选
 npm run bench:browser
 
+# 生成 npx 可直接从 GitHub Release 执行的 MCP 服务 npm tarball
+npm run pack:mcp
+
 # 本地打包 CRX（需要本机安装 Chrome/Edge）
 npm run build:crx
 ```
@@ -59,5 +62,5 @@ npm run build:crx
 1. **check**：版本一致性、manifest 引用文件、locale、i18n key 对齐、全量语法检查与共享逻辑基准冒烟
 2. **unit**：Ubuntu 与 Windows 双平台 Node 22 单元测试
 3. **e2e**：Ubuntu Chrome for Testing 真实 YouTube E2E 与浏览器性能基准
-4. **package**：构建 `.zip`（若配置 `TUBENEST_CRX_KEY` secret 则同时签出 `.crx`）并生成 `SHA256SUMS.txt`
+4. **package**：构建扩展 `.zip`、MCP 服务 `tubenest-mcp.tgz`（含固定版本 tarball；若配置 `TUBENEST_CRX_KEY` secret 则同时签出 `.crx`）并生成 `SHA256SUMS.txt`
 5. **release**：当 `v<version>` 标签尚不存在时自动发布 GitHub Release 并附带校验和文件

@@ -109,6 +109,8 @@ jobs:
           rm -f dist/tubenest-v*.zip dist/SHA256SUMS.txt
           (cd extension && zip -qr "../dist/tubenest-v${version}.zip" .)
           unzip -l "dist/tubenest-v${version}.zip"
+      - name: Build MCP npm tarball
+        run: npm run pack:mcp
       - name: Set up Chrome for CRX packaging
         if: env.TUBENEST_CRX_PEM != ''
         id: setup-chrome-crx
@@ -125,7 +127,7 @@ jobs:
       - name: Generate SHA-256 checksums
         run: |
           set -euo pipefail
-          (cd dist && sha256sum tubenest-v* > SHA256SUMS.txt)
+          (cd dist && sha256sum tubenest-v* tubenest-mcp*.tgz > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
           {
             echo "### Packaged Artifacts"
@@ -140,6 +142,7 @@ jobs:
           path: |
             dist/tubenest-v*.zip
             dist/tubenest-v*.crx
+            dist/tubenest-mcp*.tgz
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
@@ -174,7 +177,7 @@ jobs:
             echo "::notice::Release ${tag} already exists; skipping publish. Bump package.json version to publish a new release."
             exit 0
           fi
-          gh release create "$tag" dist/tubenest-v* dist/SHA256SUMS.txt \
+          gh release create "$tag" dist/tubenest-v* dist/tubenest-mcp*.tgz dist/SHA256SUMS.txt \
             --target "$GITHUB_SHA" \
             --title "TubeNest v${version}" \
             --generate-notes
