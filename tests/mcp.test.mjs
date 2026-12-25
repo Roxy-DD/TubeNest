@@ -43,12 +43,13 @@ test("MCP stdio 协议与本地桥接：读取候选、提交方案并同步到�
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     });
 
-  let state = Core.createInitialState();
+  let state = Core.normalizeState({ folders: Core.DEFAULT_FOLDERS, channels: {} });
   state = Core.syncChannels(state, [
     { name: "Andreas Spiess", href: "/@AndreasSpiess" },
     { name: "3Blue1Brown", href: "/@3blue1brown" },
     { name: "某个没见过的频道", href: "/@mystery" },
   ]).state;
+  state = Core.reapplyRules(state).state;
   let abortController = null;
   let polling = true;
   let loopPromise = null;

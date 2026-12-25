@@ -124,7 +124,17 @@ test("后台消息：同步频道、AI 设置、模型请求、应用方案与�
 
   const initial = await harness.send({ type: "getState" });
   assert.equal(initial.ok, true);
-  assert.equal(initial.state.folders.length, 18);
+  assert.equal(initial.state.folders.length, 0);
+
+  await harness.send({ type: "createFolder", name: "AI 与大模型", parentId: null });
+  const createdState = await harness.send({ type: "getState" });
+  const aiFolderId = createdState.state.folders[0].id;
+  modelPlan = {
+    format: "tubenest/plan",
+    version: 1,
+    newFolders: [],
+    assignments: [{ channelId: "/@mystery", folderId: aiFolderId }],
+  };
 
   const synced = await harness.send({
     type: "syncChannels",
@@ -136,7 +146,7 @@ test("后台消息：同步频道、AI 设置、模型请求、应用方案与�
   });
   assert.equal(synced.ok, true);
   assert.equal(synced.added, 3);
-  assert.equal(synced.state.channels["/@AndreasSpiess"].folderId, "hardware");
+  assert.equal(synced.state.channels["/@AndreasSpiess"].folderId, null);
   assert.equal(synced.state.channels["/@mystery"].folderId, null);
 
   const settingsBefore = await harness.send({ type: "getAiSettings" });
@@ -170,7 +180,7 @@ test("后台消息：同步频道、AI 设置、模型请求、应用方案与�
   const applied = await harness.send({ type: "applyPlan", plan: suggestion.plan });
   assert.equal(applied.ok, true);
   assert.equal(applied.applied, 1);
-  assert.equal(applied.state.channels["/@mystery"].folderId, "ai");
+  assert.equal(applied.state.channels["/@mystery"].folderId, aiFolderId);
   assert.equal(applied.state.channels["/@mystery"].source, "ai");
 
   const undone = await harness.send({ type: "undo" });
@@ -265,6 +275,7 @@ test("MCP 设置：保存与清除通用的 MCP 服务路径，不写死本机�
 });
 
 test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async () => {
+  let targetAiId = "ai";
   const harness = createHarness(async (url, options) => {
     if (String(url).endsWith("/models")) {
       return {
@@ -288,7 +299,7 @@ test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async (
                   format: "tubenest/plan",
                   version: 1,
                   newFolders: [],
-                  assignments: matches.map((id) => ({ channelId: id, folderId: "ai" })),
+                  assignments: matches.map((id) => ({ channelId: id, folderId: targetAiId })),
                 }),
               },
             },
@@ -306,8 +317,9 @@ test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async (
 
   // 多步撤销栈
   const many = Array.from({ length: 65 }, (_, i) => ({ name: `神秘频道${i}`, href: `/@m${i}` }));
+  const devFolder = (await harness.send({ type: "createFolder", name: "编程开发", parentId: null })).folder;
   await harness.send({ type: "syncChannels", channels: many });
-  await harness.send({ type: "batchMoveChannels", channelIds: ["/@m0", "/@m1"], folderId: "dev" });
+  await harness.send({ type: "batchMoveChannels", channelIds: ["/@m0", "/@m1"], folderId: devFolder.id });
   await harness.send({ type: "setLock", channelId: "/@m0", locked: true });
   const status1 = await harness.send({ type: "getUndoStatus" });
   assert.equal(status1.count, 2);
@@ -324,6 +336,8 @@ test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async (
   assert.equal(undo2.undoCount, 0);
 
   // 65 个未分类频道应自动拆成 2 批请求
+  const targetAi = (await harness.send({ type: "createFolder", name: "AI", parentId: null })).folder;
+  targetAiId = targetAi.id;
   await harness.send({ type: "saveAiSettings", baseUrl: "https://preview.example/v1", model: "m1", apiKey: "sk-unsaved" });
   const suggest = await harness.send({ type: "aiSuggest" });
   assert.equal(suggest.ok, true);
@@ -333,6 +347,7 @@ test("多步撤销栈、未保存凭据测试连接与 AI 分批分析", async (
 
 test("自定义规则 CRUD 与 AI 偏好提示词注入", async () => {
   let capturedPrompt = "";
+  let designFolderId = "";
   const harness = createHarness(async (_url, options) => {
     const body = JSON.parse(options.body);
     capturedPrompt = body.messages[1].content;
@@ -348,7 +363,7 @@ test("自定义规则 CRUD 与 AI 偏好提示词注入", async () => {
                   format: "tubenest/plan",
                   version: 1,
                   newFolders: [],
-                  assignments: [{ channelId: "/@mychan", folderId: "ai" }],
+                  assignments: [{ channelId: "/@mychan", folderId: designFolderId }],
                 }),
               },
             },
@@ -359,9 +374,11 @@ test("自定义规则 CRUD 与 AI 偏好提示词注入", async () => {
     };
   });
 
+  const designFolder = (await harness.send({ type: "createFolder", name: "设计", parentId: null })).folder;
+  designFolderId = designFolder.id;
   const savedRules = await harness.send({
     type: "saveCustomRules",
-    rules: [{ id: "r1", keyword: "customkw", folderId: "design" }],
+    rules: [{ id: "r1", keyword: "customkw", folderId: designFolder.id }],
   });
   assert.equal(savedRules.ok, true);
   assert.equal(savedRules.rules.length, 1);
@@ -370,7 +387,7 @@ test("自定义规则 CRUD 与 AI 偏好提示词注入", async () => {
 
   await harness.send({ type: "syncChannels", channels: [{ name: "CustomKW Studio", href: "/@customkw" }, { name: "MyChan", href: "/@mychan" }] });
   const getState = await harness.send({ type: "getState" });
-  assert.equal(getState.state.channels["/@customkw"].folderId, "design");
+  assert.equal(getState.state.channels["/@customkw"].folderId, designFolder.id);
 
   await harness.send({ type: "saveAiSettings", baseUrl: "https://preview.example/v1", model: "m1", apiKey: "sk-test" });
   const res = await harness.send({ type: "aiSuggest", channelIds: ["/@mychan"], preference: "最多两层目录" });

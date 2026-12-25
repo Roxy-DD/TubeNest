@@ -150,8 +150,28 @@ try {
   assert(supportInfo && supportInfo.href === "https://ifdian.net/a/Roxy-DD", "整理中心显示支持作者按钮并链接到爱发电主页");
   assert(supportInfo.target === "_blank" && /noopener/.test(supportInfo.rel || ""), "支持作者按钮在新标签页安全打开");
   assert(Boolean(supportInfo.closeLabel), "支持作者按钮带有独立的关闭按钮");
-  assert((await evaluate("document.querySelectorAll('.mgr-tree .folder-row').length")) >= 5, "默认嵌套文件夹渲染成功");
+  assert((await evaluate("document.querySelectorAll('.mgr-tree .folder-row').length")) === 0, "初始状态不包含预设文件夹");
   assert((await evaluate("document.querySelectorAll('.channel-row').length")) === 0, "初始频道库为空");
+
+  // 导入一组示例文件夹用于测试树形移动、规则分类与 MCP 整理（不影响新用户的空目录默认值）。
+  const seedFolders = {
+    format: "tubenest/library",
+    version: 1,
+    folders: [
+      { id: "tech", name: "科技与数码", parentId: null, order: 1 },
+      { id: "hardware", name: "硬件与评测", parentId: "tech", order: 1 },
+      { id: "dev", name: "编程开发", parentId: "tech", order: 2 },
+      { id: "ai", name: "AI 与大模型", parentId: "tech", order: 3 },
+      { id: "learn", name: "学习与知识", parentId: null, order: 2 },
+      { id: "science", name: "科学与自然", parentId: "learn", order: 1 },
+      { id: "life", name: "生活与娱乐", parentId: null, order: 3 },
+      { id: "music", name: "影音与音乐", parentId: "life", order: 1 },
+    ],
+    channels: {},
+  };
+  await evaluate(`chrome.runtime.sendMessage({type:'importLibrary', data:${JSON.stringify(seedFolders)}, mode:'replace'})`);
+  await navigate(`chrome-extension://${extensionId}/manager.html`);
+  await waitFor("document.querySelectorAll('.mgr-tree .folder-row').length >= 5", "导入测试文件夹后渲染树");
 
   const seed = [
     { name: "Andreas Spiess", href: "/@AndreasSpiess" },
@@ -162,8 +182,9 @@ try {
   ];
   const syncRes = await evaluate(`chrome.runtime.sendMessage({type:'syncChannels', channels:${JSON.stringify(seed)}})`);
   assert(syncRes.ok && syncRes.added === 5, "后台 syncChannels 写入 5 个测试频道");
+  await evaluate("chrome.runtime.sendMessage({type:'reapplyRules'})");
   await waitFor("document.querySelectorAll('.channel-row').length === 5", "整理中心自动刷新频道列表");
-  assert((await evaluate("document.querySelector('.mgr-ai-count')?.textContent")) === "2", "规则分类后未分类数为 2");
+  await waitFor("document.querySelector('.mgr-ai-count')?.textContent === '2'", "规则分类后未分类数为 2");
 
   console.log("\n[2] 文件夹 CRUD 与人工移动/锁定");
   await evaluate("document.querySelector('[data-action=\"new-folder\"]').click()");

@@ -207,26 +207,59 @@
   }
 
   function extractFromGuide() {
-    const root = guideRoot();
+    const root = nativeGuideElement() || guideRoot();
     if (!root) return [];
-    return Array.from(root.querySelectorAll('a[href^="/@"], a[href^="/channel/"]')).map(channelFromGuideAnchor);
+    const seen = new Set();
+    const out = [];
+    for (const a of root.querySelectorAll('a[href^="/@"], a[href^="/channel/"]')) {
+      if (a.closest("#tubenest-panel")) continue;
+      const href = a.getAttribute("href") || "";
+      if (!href || seen.has(href)) continue;
+      seen.add(href);
+      out.push(channelFromGuideAnchor(a));
+    }
+    return out;
+  }
+
+  function findNativeExpanders(root) {
+    const seen = new Set();
+    const out = [];
+    // Primary: YouTube's semantic collapsible entry expander (language-agnostic, works even while hidden).
+    for (const el of root.querySelectorAll("ytd-guide-collapsible-entry-renderer #expander-item")) {
+      if (el.closest("#tubenest-panel") || seen.has(el)) continue;
+      const host = el.closest("ytd-guide-collapsible-entry-renderer");
+      if (host && host.hasAttribute("expanded")) continue;
+      seen.add(el);
+      out.push(el);
+    }
+    if (out.length) return out;
+    // Fallback: text matching across common locales including "Show N more" / "显示其余 N 项".
+    const candidates = root.querySelectorAll('button, [role="button"], tp-yt-paper-item, a#endpoint');
+    for (const el of candidates) {
+      if (el.closest("#tubenest-panel") || seen.has(el)) continue;
+      const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (/^(展开|展开更多|显示更多|显示其余\s*\d+\s*项|Show\s+more|Show\s+\d+\s+more|Show\s+all)$/i.test(text)) {
+        seen.add(el);
+        out.push(el);
+      }
+    }
+    return out;
   }
 
   function maybeExpandNativeSubscriptions() {
     if (triedExpandNative) return false;
-    const root = guideRoot();
+    const root = nativeGuideElement() || guideRoot();
     if (!root) return false;
-    const candidates = Array.from(root.querySelectorAll('button, [role="button"], tp-yt-paper-item, ytd-guide-entry-renderer'));
-    const expander = candidates.find((el) => {
-      const text = (el.innerText || "").trim();
-      return /^(展开|展开更多|显示更多|Show more|Show all)$/i.test(text) && el.getClientRects().length > 0;
-    });
-    if (expander) {
-      triedExpandNative = true;
-      expander.click();
-      return true;
+    const expanders = findNativeExpanders(root);
+    if (!expanders.length) return false;
+    triedExpandNative = true;
+    for (const expander of expanders) {
+      const clickTarget = expander.querySelector("a#endpoint, tp-yt-paper-item, button") || expander;
+      try {
+        clickTarget.click();
+      } catch {}
     }
-    return false;
+    return true;
   }
 
   function extractFromChannelsPage() {

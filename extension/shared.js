@@ -31,7 +31,7 @@
     { folderId: "science", re: /(3blue1brown|khan academy|crashcourse|science|physics|math|chemistry|biology|astronomy|space|nature|科学|物理|数学|化学|天文|自然)/i },
     { folderId: "history", re: /(history|museum|historical|philosophy|历史|人文|哲学|博物馆)/i },
     { folderId: "methods", re: /(lecture|course|learn|study|education|university|mit|stanford|harvard|课程|学习|教学|大学|讲座|教程)/i },
-    { folderId: "music", re: /(official|music|band|singer|song|vocal|aimer|yoasobi|音乐|乐队|歌手|官方|现场|演唱会)/i },
+    { folderId: "music", re: /(music|band|singer|song|vocal|aimer|yoasobi|音乐|乐队|歌手|现场|演唱会)/i },
     { folderId: "game", re: /(gaming|gamer|game|playstation|xbox|nintendo|steam|游戏|电竞|主机)/i },
     { folderId: "lifestyle", re: /(cooking|cook|recipe|food|travel|vlog|life|日常|美食|旅行|生活|探店)/i },
     { folderId: "design", re: /(design|illustration|typography|graphic|motion|设计|插画|版式|动效)/i },
@@ -83,7 +83,7 @@
     const ts = now();
     return {
       version: 1,
-      folders: DEFAULT_FOLDERS.map((folder) => ({ ...folder, createdAt: ts })),
+      folders: [],
       channels: {},
       updatedAt: ts,
     };
@@ -313,7 +313,7 @@
 
   function normalizeState(raw) {
     const base = raw && typeof raw === "object" ? raw : {};
-    const sourceFolders = Array.isArray(base.folders) ? base.folders : DEFAULT_FOLDERS;
+    const sourceFolders = Array.isArray(base.folders) ? base.folders : [];
     const folders = [];
     const ids = new Set();
     const folderMap = new Map();
@@ -333,14 +333,6 @@
         createdAt: Number.isFinite(folder.createdAt) ? folder.createdAt : ts,
       });
       folderMap.set(id, folders[folders.length - 1]);
-    }
-    if (folders.length === 0) {
-      for (const folder of DEFAULT_FOLDERS) {
-        const item = { ...folder, createdAt: ts };
-        folders.push(item);
-        ids.add(folder.id);
-        folderMap.set(folder.id, item);
-      }
     }
     // Clear dangling parents and cycles.
     for (const folder of folders) {
@@ -426,7 +418,7 @@
           updated += 1;
         }
       } else {
-        const candidateFolder = classifyChannel(item, customRules);
+        const candidateFolder = matchCustomRules(`${item.name} ${item.handle || ""}`, customRules);
         const folderId = candidateFolder && folderById(state.folders, candidateFolder) ? candidateFolder : null;
         if (!nextChannels) nextChannels = { ...state.channels };
         nextChannels[item.id] = {

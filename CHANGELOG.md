@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-26
+
+### 修复
+- **订阅展开与提取修复**：`content.js` 优先通过 `ytd-guide-collapsible-entry-renderer #expander-item` 语义选择器展开原生订阅列表（不再受 `.tubenest-active` 隐藏导致 `getClientRects().length === 0` 的影响），同时支持 `显示其余 N 项` / `Show N more` 等多语言文案；`extractFromGuide` 跳过 `#tubenest-panel` 自身避免反馈循环。
+- **不再强制预设 18 个中文文件夹**：`createInitialState()` 与 `normalizeState()` 不再强制注入 `DEFAULT_FOLDERS`；新安装从干净的空文件夹列表开始，所有新同步频道默认进入「未分类」（仅匹配用户自定义规则时自动归类）。
+- **收紧音乐规则误判**：移除 `RULES` 中过于宽泛的 `official` / `官方` 关键词，避免非音乐官方频道被误归入「影音与音乐」。
+
 ## [1.5.0] - 2026-12-26
 
 ### 新增

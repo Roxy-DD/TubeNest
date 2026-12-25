@@ -5,8 +5,12 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const Core = require("../extension/shared.js");
 
+function withDefaultFolders() {
+  return Core.normalizeState({ folders: Core.DEFAULT_FOLDERS, channels: {} });
+}
+
 function withChannels() {
-  let state = Core.createInitialState();
+  let state = withDefaultFolders();
   const result = Core.syncChannels(state, [
     { name: "Andreas Spiess", href: "/@AndreasSpiess", avatar: "https://example.com/a.jpg" },
     { name: "3Blue1Brown", href: "/@3blue1brown" },
@@ -15,11 +19,19 @@ function withChannels() {
     { name: "系统音乐", href: "/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ" },
     { name: "直播", href: "/channel/UC4R8DWoMoI7CAwX8_LjQHig" },
   ]);
-  return result.state;
+  return Core.reapplyRules(result.state).state;
 }
 
-test("默认文件夹包含嵌套结构和顶层分类", () => {
-  const state = Core.createInitialState();
+test("初始状态不包含预设文件夹，默认文件夹模板仍可供规则测试使用", () => {
+  const fresh = Core.createInitialState();
+  assert.equal(fresh.folders.length, 0);
+  const normalizedEmpty = Core.normalizeState({ folders: [], channels: {} });
+  assert.equal(normalizedEmpty.folders.length, 0);
+  const freshSynced = Core.syncChannels(fresh, [{ name: "Andreas Spiess", href: "/@AndreasSpiess" }]);
+  assert.equal(freshSynced.state.channels["/@AndreasSpiess"].folderId, null);
+  assert.equal(freshSynced.state.channels["/@AndreasSpiess"].source, "none");
+
+  const state = withDefaultFolders();
   assert.equal(Core.topFolders(state.folders).length, 5);
   assert.equal(Core.childFolders(state.folders, "tech").length, 3);
   assert.deepEqual(Core.folderPathNames(state.folders, "hardware"), ["科技与数码", "硬件与评测"]);
@@ -203,7 +215,7 @@ test("batchMoveChannels、batchSetLock 与 reapplyRules", () => {
 });
 
 test("自定义关键词规则优先于内置规则，fullSync 标记已取关频道", () => {
-  let state = Core.createInitialState();
+  let state = withDefaultFolders();
   const customRules = [{ id: "r1", keyword: "mystery", folderId: "startups" }];
   const synced = Core.syncChannels(
     state,
