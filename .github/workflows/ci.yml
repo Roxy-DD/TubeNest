@@ -35,6 +35,8 @@ jobs:
           node-version: 22
       - name: Run version and syntax checks
         run: npm run check
+      - name: Run shared-logic benchmark smoke test
+        run: npm run bench
 
   unit:
     name: Unit tests (${{ matrix.os }}, Node ${{ matrix.node }})
@@ -74,6 +76,10 @@ jobs:
         env:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: node scripts/e2e-extension.mjs
+      - name: Run browser performance benchmark
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: npm run bench:browser
       - name: Upload E2E screenshots
         if: failure() || github.event_name == 'push'
         uses: actions/upload-artifact@v7

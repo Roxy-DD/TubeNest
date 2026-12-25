@@ -1,5 +1,6 @@
 /* 扩展 E2E：独立 Chrome + 加载未打包扩展 + 真实 youtube.com 页面冒烟。 */
 import { spawn } from "node:child_process";
+import http from "node:http";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -25,6 +26,8 @@ const port = 9500 + Math.floor(Math.random() * 200);
 
 await fs.mkdir(previewDir, { recursive: true });
 let mcpChild = null;
+let mockAiServer = null;
+const mockAi = { requests: [], modelAuth: [] };
 const chrome = spawn(
   chromePath,
   [
@@ -82,8 +85,59 @@ const navigate = async (url) => {
   await rpc("Page.navigate", { url });
   await sleep(400);
 };
+const mouseClick = async (selector, modifiers = 0) => {
+  const point = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    el.scrollIntoView({ block: "center", inline: "center" });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!point) throw new Error(`找不到可点击元素：${selector}`);
+  const base = { x: Math.round(point.x), y: Math.round(point.y), button: "left", modifiers };
+  await rpc("Input.dispatchMouseEvent", { ...base, type: "mousePressed", clickCount: 1 });
+  await rpc("Input.dispatchMouseEvent", { ...base, type: "mouseReleased", clickCount: 1 });
+};
+const getState = () => evaluate("chrome.runtime.sendMessage({type:'getState'})");
 
 try {
+  const aiPort = 9770 + Math.floor(Math.random() * 100);
+  mockAiServer = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const url = new URL(req.url || "/", `http://127.0.0.1:${aiPort}`);
+      if (req.method === "GET" && url.pathname === "/v1/models") {
+        mockAi.modelAuth.push(req.headers.authorization || "");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "mock-model" }] }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
+        let body = {};
+        try {
+          body = JSON.parse(raw || "{}");
+        } catch {}
+        mockAi.requests.push({ body, auth: req.headers.authorization || "" });
+        const plan = {
+          format: "tubenest/plan",
+          version: 1,
+          newFolders: [],
+          assignments: [
+            { channelId: "/@3blue1brown", folderId: "life" },
+            { channelId: "/@aimerSMEJ", folderId: "dev" },
+          ],
+        };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] }));
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise((resolve) => mockAiServer.listen(aiPort, "127.0.0.1", resolve));
+
   let extensionId = "";
   let pageTarget = null;
   let swTargets = [];
@@ -121,15 +175,23 @@ try {
   await rpc("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
   console.log("\n[1] 整理中心页面与后台存储");
-  const candidateIds = [...new Set(swTargets.map((t) => t.url.split("/")[2]))];
-  for (const candidate of candidateIds) {
-    await navigate(`chrome-extension://${candidate}/manager.html`);
-    await sleep(700);
-    const isOurs = await evaluate("document.title.includes('TubeNest') && Boolean(document.querySelector('#app'))");
-    if (isOurs) {
-      extensionId = candidate;
-      break;
+  let candidateIds = [];
+  for (let round = 0; round < 40 && !extensionId; round++) {
+    try {
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      swTargets = targets.filter((t) => t.type === "service_worker" && t.url.startsWith("chrome-extension://"));
+    } catch {}
+    candidateIds = [...new Set(swTargets.map((t) => t.url.split("/")[2]))];
+    for (const candidate of candidateIds) {
+      await navigate(`chrome-extension://${candidate}/manager.html`);
+      await sleep(500);
+      const isOurs = await evaluate("document.title.includes('TubeNest') && Boolean(document.querySelector('#app'))");
+      if (isOurs) {
+        extensionId = candidate;
+        break;
+      }
     }
+    if (!extensionId) await sleep(500);
   }
   if (!extensionId) throw new Error(`未找到 TubeNest 扩展页面，候选 ID：${candidateIds.join(", ")}`);
   console.log(`扩展已加载：${extensionId}`);
@@ -152,6 +214,11 @@ try {
   assert(Boolean(supportInfo.closeLabel), "支持作者按钮带有独立的关闭按钮");
   assert((await evaluate("document.querySelectorAll('.mgr-tree .folder-row').length")) === 0, "初始状态不包含预设文件夹");
   assert((await evaluate("document.querySelectorAll('.channel-row').length")) === 0, "初始频道库为空");
+  const freshSync = await evaluate(`chrome.runtime.sendMessage({type:'syncChannels', channels:[{name:'Andreas Spiess', href:'/@AndreasSpiess'}, {name:'某个没见过的频道', href:'/@mystery'}]})`);
+  const freshState = await getState();
+  assert(freshSync.ok && freshSync.added === 2, "全新安装可直接同步订阅频道");
+  assert(Object.keys(freshState.state.channels).every((id) => freshState.state.channels[id].folderId === null), "空文件夹状态下新频道进入未分类而不是被写入无效文件夹 ID");
+  assert(freshState.state.folders.length === 0, "全新同步不会自动注入预设文件夹");
 
   // 导入一组示例文件夹用于测试树形移动、规则分类与 MCP 整理（不影响新用户的空目录默认值）。
   const seedFolders = {
@@ -248,6 +315,125 @@ try {
   stateRes = await evaluate("chrome.runtime.sendMessage({type:'getState'})");
   assert(stateRes.state.channels["/@mystery"].source === "manual", "撤销恢复应用前状态");
 
+  console.log("\n[3b] 批量选择、拖拽、规则管理与多步撤销");
+  const undoInitial = await evaluate("chrome.runtime.sendMessage({type:'getUndoStatus'})");
+  assert(undoInitial.ok && undoInitial.count >= 3, `后台记录多步带标签撤销历史（${undoInitial.count} 步）`);
+  const undoBeforeBatch = undoInitial.count;
+  await mouseClick('.tn-row-check[data-channel="/@AndreasSpiess"]');
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 1", "勾选第一个频道");
+  await mouseClick('.tn-row-check[data-channel="/@3blue1brown"]');
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 2", "勾选第二个频道");
+  await mouseClick('.tn-row-check[data-channel="/@aimerSMEJ"]', 8);
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 4", "Shift 连选区间频道并保留原有选择");
+  assert((await evaluate("document.querySelector('.tn-batch-count')?.textContent")) === "已选 4 个频道", "浮动批量操作栏显示选中数量");
+  await evaluate("document.querySelector('[data-action=\"batch-lock\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return ['/@AndreasSpiess','/@3blue1brown','/@aimerSMEJ','/@mystery'].every((id) => r.state.channels[id].locked === true); })()`,
+    "批量锁定已选频道",
+  );
+  await waitFor("document.querySelector('.toast-undo') !== null", "批量操作提示条提供撤销", 5000);
+  assert(true, "批量操作提示条提供撤销");
+  await evaluate("document.querySelector('.toast-undo').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return ['/@AndreasSpiess','/@3blue1brown','/@aimerSMEJ','/@mystery'].every((id) => r.state.channels[id].locked === false); })()`,
+    "撤销批量锁定",
+  );
+  await sleep(250);
+
+  await mouseClick('.tn-row-check[data-channel="/@AndreasSpiess"]');
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 1", "重新选择第一个频道");
+  await mouseClick('.tn-row-check[data-channel="/@3blue1brown"]');
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 2", "重新选择第二个频道");
+  await evaluate("document.querySelector('[data-action=\"batch-move\"]').click()");
+  await waitFor("document.querySelector('.tn-manager-modal h2')?.textContent.includes('批量移动')", "批量移动弹窗");
+  await evaluate("document.querySelector('[data-action=\"pick-batch-folder\"][data-folder=\"dev\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return ['/@AndreasSpiess','/@3blue1brown'].every((id) => r.state.channels[id].folderId === 'dev' && r.state.channels[id].source === 'manual'); })()`,
+    "批量移动两个频道到编程开发",
+  );
+  await evaluate("document.querySelector('.mgr-topbar [data-action=\"undo\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@AndreasSpiess'].folderId === 'hardware' && r.state.channels['/@3blue1brown'].folderId === 'science'; })()`,
+    "顶栏撤销按钮恢复批量移动前的归属",
+  );
+  await sleep(250);
+
+  await evaluate(`(() => {
+    const row = document.querySelector('.channel-row[data-row-id="/@another_mystery"]');
+    const target = document.querySelector('[data-drop-folder="life"]');
+    const dt = new DataTransfer();
+    row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    row.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+  })()`);
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@another_mystery'].folderId === 'life' && r.state.channels['/@another_mystery'].source === 'manual'; })()`,
+    "拖拽频道到左侧文件夹树完成移动",
+  );
+  assert((await evaluate("document.querySelector('.mgr-topbar [data-action=\"undo\"]') !== null")) === true, "顶栏常驻撤销按钮可见");
+  await evaluate("document.querySelector('.mgr-topbar [data-action=\"undo\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@another_mystery'].folderId === null; })()`,
+    "撤销拖拽移动",
+  );
+  await sleep(250);
+
+  await evaluate("document.querySelector('[data-action=\"open-rules\"]').click()");
+  await waitFor("document.querySelector('.tn-manager-modal h2')?.textContent === '规则管理'", "规则管理弹窗");
+  await evaluate(`(() => {
+    const input = document.getElementById('rule-keyword-input');
+    input.value = '另一个';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('rule-folder-select').value = 'life';
+    document.querySelector('[data-action="add-rule"]').click();
+  })()`);
+  await waitFor("Array.from(document.querySelectorAll('.tn-manager-modal .tn-plan-row strong')).some((el) => el.textContent === '另一个')", "添加自定义规则");
+  const rulesSaved = await evaluate("chrome.runtime.sendMessage({type:'getCustomRules'})");
+  assert(rulesSaved.ok && rulesSaved.rules.length === 1 && rulesSaved.rules[0].folderId === "life", "自定义规则写入扩展存储");
+  await evaluate("document.querySelector('.tn-manager-modal [data-action=\"close-modal\"]').click()");
+  const autoSync = await evaluate(`chrome.runtime.sendMessage({type:'syncChannels', channels:[{name:'另一个自动分类频道', href:'/@another_auto'}]})`);
+  const autoState = await getState();
+  assert(autoSync.ok && autoSync.added === 1 && autoState.state.channels["/@another_auto"].folderId === "life" && autoState.state.channels["/@another_auto"].source === "rule", "同步新订阅时自定义规则自动归类");
+  await evaluate("document.querySelector('[data-action=\"reapply-rules\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@another_mystery'].folderId === 'life' && r.state.channels['/@another_mystery'].source === 'rule'; })()`,
+    "规则分类重跑已存在的未分类频道",
+  );
+  await sleep(250);
+  await evaluate("document.querySelector('.mgr-topbar [data-action=\"undo\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@another_mystery'].folderId === null; })()`,
+    "撤销规则分类结果",
+  );
+  await sleep(250);
+  await evaluate("document.querySelector('[data-action=\"open-rules\"]').click()");
+  await waitFor("document.querySelector('.tn-manager-modal h2')?.textContent === '规则管理'", "再次打开规则管理弹窗");
+  await evaluate("document.querySelector('[data-action=\"delete-rule\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getCustomRules'}); return r.ok && r.rules.length === 0; })()`,
+    "删除自定义规则",
+  );
+  await evaluate("document.querySelector('.tn-manager-modal [data-action=\"close-modal\"]').click()");
+
+  await evaluate("document.querySelector('[data-action=\"set-filter\"][data-filter=\"manual\"]').click()");
+  await waitFor("document.querySelectorAll('.channel-row').length === 1", "按来源筛选人工频道");
+  assert((await evaluate("document.querySelector('.channel-row')?.dataset.rowId")) === "/@mystery", "来源筛选结果正确");
+  await evaluate("document.querySelector('[data-action=\"set-filter\"][data-filter=\"all\"]').click()");
+  const sortedNames = await evaluate(`(() => {
+    const sel = document.getElementById('channel-sort');
+    sel.value = 'name';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return Array.from(document.querySelectorAll('.channel-row .channel-name')).map((el) => el.textContent);
+  })()`);
+  assert(JSON.stringify(sortedNames) === JSON.stringify([...sortedNames].sort((a, b) => a.localeCompare(b, "zh-CN"))), "按名称排序生效");
+  await evaluate(`(() => {
+    const sel = document.getElementById('channel-sort');
+    sel.value = 'default';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await sleep(200);
+
   console.log("\n[4] 真实 youtube.com 页面注入");
   let injected = false;
   let lastError = null;
@@ -279,6 +465,57 @@ try {
   assert(panelInfo.nativeHidden === true, "原生侧边栏内容被隐藏，不与 TubeNest 堆叠");
   assert(Math.abs(panelInfo.w - panelInfo.guideW) <= 2 && Math.abs(panelInfo.top - panelInfo.guideTop) <= 2, "TubeNest 与原生侧边栏同宽同顶");
   assert(panelInfo.folderRows >= 5, "真实 YouTube 上渲染嵌套文件夹树");
+  await evaluate(`(() => {
+    const input = document.querySelector('.tn-sidebar-search-input');
+    input.value = 'Andreas';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor("document.querySelectorAll('.tn-search-results .tn-channel').length === 1", "侧边栏本地搜索过滤频道", 5000);
+  assert((await evaluate("document.querySelector('.tn-search-results .tn-channel-name')?.textContent"))?.includes("Andreas"), "侧边栏搜索结果显示匹配频道");
+  await evaluate(`(() => {
+    const input = document.querySelector('.tn-sidebar-search-input');
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor("document.querySelectorAll('.tn-tree .tn-folder-row').length >= 5", "清空搜索恢复文件夹树");
+
+  await evaluate("document.querySelector('[data-tn-node=\"tech\"] [data-tn-toggle=\"tech\"]').click()");
+  await sleep(350);
+  assert((await evaluate("document.querySelector('[data-tn-node=\"tech\"] [data-tn-toggle=\"tech\"]')?.getAttribute('aria-expanded')")) === "false", "侧边栏可折叠文件夹");
+  await navigate("https://www.youtube.com/");
+  await waitFor("document.querySelector('#tubenest-panel .tn-title')?.textContent === '订阅文件夹'", "重新加载 YouTube 后恢复面板", 16000);
+  await waitFor("document.querySelectorAll('#tubenest-panel .tn-channel').length >= 2", "重新加载后读取频道状态", 10000);
+  assert((await evaluate("document.querySelector('#tubenest-panel')?.parentElement?.tagName === 'YTD-GUIDE-RENDERER' && document.querySelector('#tubenest-panel')?.parentElement?.classList.contains('tubenest-active')")) === true, "重新加载后仍挂载在原生 ytd-guide-renderer 内");
+  assert((await evaluate("document.querySelector('[data-tn-node=\"tech\"] [data-tn-toggle=\"tech\"]')?.getAttribute('aria-expanded')")) === "false", "重新加载后保持折叠状态");
+  await evaluate("document.querySelector('[data-tn-node=\"tech\"] [data-tn-toggle=\"tech\"]').click()");
+  await waitFor("document.querySelector('[data-tn-node=\"tech\"] [data-tn-toggle=\"tech\"]')?.getAttribute('aria-expanded') === 'true'", "重新展开科技与数码文件夹");
+
+  await evaluate("document.querySelector('.tn-move-btn[data-tn-move=\"/@3blue1brown\"]').click()");
+  await waitFor("Boolean(document.querySelector('.tn-modal'))", "打开移动弹窗");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor("!document.querySelector('.tn-modal')", "Escape 关闭移动弹窗");
+  assert((await evaluate("document.querySelector('#tubenest-panel')?.parentElement?.classList.contains('tubenest-active')")) === true, "Escape 不再误隐藏整个侧边栏");
+
+  await evaluate("document.querySelector('[data-tn-action=\"restore\"]').click()");
+  await waitFor("Boolean(document.querySelector('#tubenest-fab'))", "隐藏面板后显示 TubeNest 恢复按钮");
+  assert((await evaluate("document.querySelector('#tubenest-panel')?.parentElement?.classList.contains('tubenest-active')")) === false, "恢复原生侧边栏后隐藏 TubeNest 面板");
+  await evaluate("document.querySelector('#tubenest-fab').click()");
+  await waitFor("!document.querySelector('#tubenest-fab') && document.querySelector('#tubenest-panel')?.parentElement?.classList.contains('tubenest-active')", "点击恢复按钮切回 TubeNest 面板");
+
+  await evaluate("document.querySelector('.tn-move-btn[data-tn-move=\"/@AndreasSpiess\"]').click()");
+  await waitFor("Boolean(document.querySelector('.tn-modal-search-input')) && Boolean(document.querySelector('.tn-quick-folder-input'))", "文件夹超过 6 个时移动弹窗出现搜索框和快速新建");
+  await evaluate(`(() => {
+    const input = document.querySelector('.tn-modal-search-input');
+    input.value = '编程';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor("document.querySelectorAll('.tn-modal-list .tn-target-row').length === 1 && document.querySelector('.tn-modal-list .tn-target-name')?.textContent.includes('编程开发')", "移动弹窗搜索过滤文件夹", 5000);
+  await evaluate(`(() => {
+    const input = document.querySelector('.tn-quick-folder-input');
+    input.value = '速建文件夹';
+    document.querySelector('.tn-quick-folder-btn').click();
+  })()`);
+  await waitFor("!document.querySelector('.tn-modal') && document.querySelector('#tubenest-panel')?.textContent.includes('速建文件夹')", "侧边栏显示快速新建的文件夹");
   const tooltipInfo = await evaluate(`(() => {
     const links = Array.from(document.querySelectorAll('#tubenest-panel .tn-channel-link'));
     return { count: links.length, allTitled: links.length > 0 && links.every((a) => a.getAttribute('title') === a.querySelector('.tn-channel-name')?.textContent) };
@@ -298,6 +535,8 @@ try {
   await waitFor("Boolean(document.querySelector('.mgr-page-head h1'))", "返回整理中心验证持久化");
   stateRes = await evaluate("chrome.runtime.sendMessage({type:'getState'})");
   assert(stateRes.state.channels["/@mystery"].folderId === "dev", "真实 YouTube 操作已写入扩展存储");
+  const quickFolder = stateRes.state.folders.find((folder) => folder.name === "速建文件夹");
+  assert(Boolean(quickFolder) && stateRes.state.channels["/@AndreasSpiess"].folderId === quickFolder.id, "侧边栏就地创建文件夹并移入频道已持久化");
 
   console.log("\n[5] MCP 服务与扩展后台桥接");
   const mcpPort = 9750 + Math.floor(Math.random() * 150);
@@ -402,22 +641,83 @@ try {
   stateRes = await evaluate("chrome.runtime.sendMessage({type:'getState'})");
   assert(stateRes.state.folders.some((folder) => folder.name === "MCP 收藏" && folder.parentId === "tech"), "MCP 新建文件夹写入扩展存储");
   assert(stateRes.state.channels["/@another_mystery"].folderId === stateRes.state.folders.find((f) => f.name === "MCP 收藏").id, "MCP 分类结果写入扩展存储");
+  await waitFor("Boolean(document.querySelector('.tn-mcp-banner')) && document.querySelector('.tn-mcp-banner')?.textContent.includes('MCP 已应用分类方案')", "MCP 应用后整理中心显示提示横幅");
+  assert((await evaluate("Boolean(document.querySelector('.tn-mcp-banner [data-action=\"undo\"]'))")) === true, "MCP 提示横幅提供撤销按钮");
+  await evaluate("document.querySelector('.tn-mcp-banner [data-action=\"undo\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@another_mystery'].folderId === null && !r.state.folders.some((f) => f.name === 'MCP 收藏') && !document.querySelector('.tn-mcp-banner'); })()`,
+    "撤销 MCP 应用并清除过期横幅",
+  );
+  await sleep(250);
   await evaluate(`chrome.runtime.sendMessage({type:'saveMcpSettings', enabled:false, url:'http://127.0.0.1:${mcpPort}'})`);
 
+  console.log("\n[5b] API Key 直连：测试未保存凭据、批量 AI、偏好与分组逐项预览");
+  await evaluate("document.querySelector('[data-action=\"open-ai\"]').click()");
+  await waitFor("document.querySelectorAll('.tn-ai-mode').length === 2", "打开 AI 整理弹窗");
+  await evaluate("document.querySelector('[data-action=\"ai-mode\"][data-mode=\"api\"]').click()");
+  await waitFor("Boolean(document.querySelector('#ai-base-url')) && Boolean(document.querySelector('#ai-key'))", "API Key 直连表单");
+  await evaluate(`(() => {
+    document.getElementById('ai-base-url').value = 'http://127.0.0.1:${aiPort}/v1';
+    document.getElementById('ai-model').value = 'mock-model';
+    document.getElementById('ai-key').value = 'sk-e2e-test';
+    document.querySelector('[data-action="test-ai"]').click();
+  })()`);
+  await waitFor("document.querySelector('.tn-modal-notice')?.textContent.includes('连接成功')", "测试未保存的 API 地址与 Key", 8000);
+  assert(mockAi.modelAuth.includes("Bearer sk-e2e-test"), "测试连接使用表单中尚未保存的 Key");
+  const draftAfterTest = await evaluate(`JSON.stringify({ base: document.getElementById('ai-base-url')?.value, model: document.getElementById('ai-model')?.value, key: document.getElementById('ai-key')?.value })`);
+  assert(draftAfterTest.includes(`127.0.0.1:${aiPort}/v1`) && draftAfterTest.includes("mock-model") && draftAfterTest.includes("sk-e2e-test"), "测试连接后保留尚未保存的表单内容");
+  await evaluate("document.querySelector('[data-action=\"save-ai\"]').click()");
+  await waitFor("Boolean(document.querySelector('#ai-preference'))", "保存 AI 设置进入分析界面", 8000);
+  await evaluate("document.querySelector('.tn-manager-modal [data-action=\"close-modal\"]').click()");
+  await waitFor("!document.querySelector('.tn-manager-modal')", "关闭 AI 弹窗");
+  await mouseClick('.tn-row-check[data-channel="/@3blue1brown"]');
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 1", "选择第一个 AI 候选频道");
+  await mouseClick('.tn-row-check[data-channel="/@aimerSMEJ"]');
+  await waitFor("document.querySelectorAll('.channel-row.is-selected').length === 2", "选择第二个 AI 候选频道");
+  await evaluate("document.querySelector('[data-action=\"batch-ai\"]').click()");
+  await waitFor("Boolean(document.querySelector('#ai-preference')) && document.querySelector('.tn-ai-summary')?.textContent.includes('2 个已选频道')", "批量 AI 整理仅作用于已选频道", 8000);
+  const preferenceText = "按主题整理，最多两层";
+  await evaluate(`(() => {
+    const input = document.getElementById('ai-preference');
+    input.value = ${JSON.stringify(preferenceText)};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="run-ai"]').click();
+  })()`);
+  await waitFor("document.querySelectorAll('.tn-plan-group').length === 2 && document.querySelectorAll('.tn-plan-item-check').length === 2", "AI 方案按目标文件夹分组预览", 10000);
+  assert(mockAi.requests.length === 1 && mockAi.requests[0].auth === "Bearer sk-e2e-test", "AI 分析请求使用已保存的 Key");
+  assert(String(mockAi.requests[0]?.body?.messages?.[1]?.content || "").includes(preferenceText), "AI 请求包含用户填写的整理偏好");
+  await evaluate(`document.querySelector('.tn-plan-item-check[data-plan-channel="/@aimerSMEJ"]').click()`);
+  await evaluate("document.querySelector('[data-action=\"apply-plan\"]').click()");
+  await waitFor(
+    `(async () => { const r = await chrome.runtime.sendMessage({type:'getState'}); return r.state.channels['/@3blue1brown'].folderId === 'life' && r.state.channels['/@3blue1brown'].source === 'ai' && r.state.channels['/@aimerSMEJ'].folderId === 'music' && r.state.channels['/@aimerSMEJ'].source === 'rule'; })()`,
+    "应用 AI 方案时只应用未取消勾选的频道",
+    8000,
+  );
+  await evaluate("document.querySelector('[data-action=\"open-ai\"]').click()");
+  await waitFor("Boolean(document.querySelector('[data-action=\"toggle-ai-settings\"]'))", "打开已保存 Key 的 AI 整理弹窗");
+  await evaluate("document.querySelector('[data-action=\"toggle-ai-settings\"]').click()");
+  await waitFor("Boolean(document.querySelector('[data-action=\"clear-ai-key\"]'))", "显示清除 Key 按钮");
+  await evaluate("document.querySelector('[data-action=\"clear-ai-key\"]').click()");
+  await waitFor("(async () => { const r = await chrome.runtime.sendMessage({type:'getAiSettings'}); return r.ok && r.settings.hasKey === false; })()", "清除本地保存的 API Key");
+  await evaluate("document.querySelector('.tn-manager-modal [data-action=\"close-modal\"]').click()");
+  await sleep(250);
+
   console.log("\n[6] 大列表窗口化渲染与搜索防抖");
+  const beforeBulk = await getState();
+  const totalAfterBulk = Object.keys(beforeBulk.state.channels).length + 300;
   const bulk = Array.from({ length: 300 }, (_, i) => ({
     name: `性能测试频道 ${String(i).padStart(3, "0")}`,
     href: `/@perf_${i}`,
   }));
   const bulkRes = await evaluate(`chrome.runtime.sendMessage({type:'syncChannels', channels:${JSON.stringify(bulk)}})`);
   assert(bulkRes.ok && bulkRes.added === 300, "批量同步 300 个频道用于大列表验证");
-  await waitFor("document.getElementById('list-count')?.textContent.includes('305 个频道')", "整理中心更新大列表统计", 10000);
+  await waitFor(`document.getElementById('list-count')?.textContent.includes('${totalAfterBulk} 个频道')`, "整理中心更新大列表统计", 10000);
   await sleep(300);
   const virtualInfo = await evaluate(`(() => {
     const list = document.getElementById('channel-list');
     return { rows: list.querySelectorAll('.channel-row').length, spacers: list.querySelectorAll('.tn-vspacer').length, total: document.getElementById('list-count')?.textContent };
   })()`);
-  assert(virtualInfo.rows > 0 && virtualInfo.rows < 150 && virtualInfo.spacers === 2, `大列表仅渲染可视窗口（${virtualInfo.rows}/305 行）`);
+  assert(virtualInfo.rows > 0 && virtualInfo.rows < 150 && virtualInfo.spacers === 2, `大列表仅渲染可视窗口（${virtualInfo.rows}/${totalAfterBulk} 行）`);
   await evaluate(`(() => {
     const input = document.getElementById('channel-search');
     input.value = '性能测试频道 299';
@@ -435,6 +735,44 @@ try {
   await sleep(300);
   assert((await evaluate("Boolean(document.querySelector('.mgr-support-wrap'))")) === false, "重新打开整理中心后仍保持关闭状态");
 
+  console.log("\n[8] 界面语言切换（English）与真实 YouTube 英文界面");
+  await evaluate(`(() => {
+    const sel = document.getElementById('lang-select');
+    sel.value = 'en';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor("document.querySelector('.mgr-page-head h1')?.textContent === 'All channels'", "整理中心切换到英文界面", 5000);
+  const enLabels = await evaluate(`JSON.stringify({
+    ai: document.querySelector('.mgr-ai-button span')?.textContent,
+    filters: Array.from(document.querySelectorAll('.filter-tabs button')).map((el) => el.textContent.trim()),
+    toolbar: Array.from(document.querySelectorAll('.mgr-toolbar-right .mgr-text-btn')).map((el) => el.textContent.trim()),
+    columns: Array.from(document.querySelectorAll('.channel-table-head > span')).map((el) => el.textContent.trim()).filter(Boolean),
+    lockTitle: document.querySelector('.lock-button')?.title,
+    rowStatus: document.querySelector('.channel-status-cell .status-badge')?.textContent,
+    searchPlaceholder: document.getElementById('channel-search')?.placeholder,
+  })`);
+  const labels = JSON.parse(enLabels);
+  assert(labels.ai === "AI Sort" && labels.searchPlaceholder.includes("Search channels"), "整理中心主要按钮与搜索框已英文化");
+  assert(labels.filters.join("|") === "All|Unclassified|Locked|Rule|AI|Manual", "来源筛选标签全部英文化");
+  assert(labels.toolbar.join("|") === "Custom rules|Run rules", "规则工具栏已英文化");
+  assert(labels.columns.join("|") === "Channel|Folder|Source" && labels.lockTitle === "Lock channel" && labels.rowStatus === "Unclassified", "表头、状态与频道操作提示已英文化");
+  await evaluate("document.querySelector('[data-action=\"export\"]').click()");
+  await waitFor("document.querySelector('.tn-manager-modal h2')?.textContent === 'Export'", "导出弹窗英文化");
+  const exportLabels = await evaluate(`JSON.stringify(Array.from(document.querySelectorAll('.tn-export-option strong')).map((el) => el.textContent))`);
+  assert(exportLabels.includes("Backup JSON") && exportLabels.includes("AI task package"), "导出弹窗选项英文化");
+  await evaluate("document.querySelector('.tn-manager-modal [data-action=\"close-modal\"]').click()");
+  await navigate("https://www.youtube.com/");
+  await waitFor("document.querySelector('#tubenest-panel .tn-title')?.textContent === 'Folders'", "真实 YouTube 侧边栏切换到英文界面", 16000);
+  const sidebarEn = await evaluate(`JSON.stringify({
+    placeholder: document.querySelector('.tn-sidebar-search-input')?.placeholder,
+    all: document.querySelector('[data-tn-action="expand-all"] .tn-scope-name')?.textContent,
+    inbox: document.querySelector('[data-tn-action="toggle-inbox"] .tn-scope-name')?.textContent,
+    moveTitle: document.querySelector('.tn-move-btn')?.title,
+  })`);
+  const sidebarLabels = JSON.parse(sidebarEn);
+  assert(sidebarLabels.placeholder === "Filter channels…" && sidebarLabels.all === "All subscriptions" && sidebarLabels.inbox === "Unclassified" && sidebarLabels.moveTitle === "Move to folder", "YouTube 侧边栏静态标签已英文化");
+  assert((await evaluate("Boolean(document.querySelector('#tubenest-panel')) && document.querySelector('#tubenest-panel')?.parentElement?.classList.contains('tubenest-active')")) === true, "英文界面下侧边栏仍正常挂载");
+
   assert(exceptions.length === 0, `无未捕获页面异常${exceptions.length ? `：${exceptions.join(" | ")}` : ""}`);
   console.log(`\nE2E 通过：${extensionId}`);
 } catch (error) {
@@ -451,6 +789,9 @@ try {
     mcpChild.stdin.end();
     setTimeout(() => mcpChild?.kill(), 300);
   }
+  try {
+    mockAiServer?.close();
+  } catch {}
   await fs.rm(profileDir, { recursive: true, force: true }).catch(() => {});
   ws?.close();
 }

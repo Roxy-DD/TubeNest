@@ -143,15 +143,18 @@
   }
 
   function guideRoot() {
-    const primary = cachedGuideEl?.isConnected ? cachedGuideEl : null;
-    const candidates = primary
-      ? [primary]
-      : [document.querySelector("ytd-guide-renderer"), document.querySelector("#guide"), document.querySelector("ytd-mini-guide-renderer")];
+    const actual = document.querySelector("ytd-guide-renderer");
+    const candidates = [];
+    if (actual) candidates.push(actual);
+    if (cachedGuideEl?.isConnected && cachedGuideEl.tagName === "YTD-GUIDE-RENDERER") candidates.push(cachedGuideEl);
+    candidates.push(document.querySelector("#guide"), document.querySelector("ytd-mini-guide-renderer"));
+    const seen = new Set();
     for (const el of candidates) {
-      if (!el) continue;
+      if (!el || seen.has(el)) continue;
+      seen.add(el);
       const rect = el.getBoundingClientRect();
       if (rect.width >= 150 && rect.height >= 200) {
-        cachedGuideEl = el;
+        if (el.tagName === "YTD-GUIDE-RENDERER") cachedGuideEl = el;
         return el;
       }
     }
@@ -159,9 +162,13 @@
   }
 
   function nativeGuideElement() {
-    if (cachedGuideEl?.isConnected) return cachedGuideEl;
-    cachedGuideEl = document.querySelector("ytd-guide-renderer") || document.getElementById("guide");
-    return cachedGuideEl;
+    const actual = document.querySelector("ytd-guide-renderer");
+    if (actual) {
+      cachedGuideEl = actual;
+      return actual;
+    }
+    if (cachedGuideEl?.isConnected && cachedGuideEl.tagName === "YTD-GUIDE-RENDERER") return cachedGuideEl;
+    return document.getElementById("guide");
   }
 
   function normalizedImageUrl(img) {
@@ -306,10 +313,10 @@
       "div",
       { class: `tn-channel ${channel.locked ? "is-locked" : ""} ${isCurrent ? "is-current" : ""}`, "data-tn-channel": channel.id, ...(depthStyle ? { style: depthStyle } : {}) },
       h("a", { class: "tn-channel-link", href: channel.href, title: channel.name }, avatarNode(channel), h("span", { class: "tn-channel-name", text: channel.name })),
-      channel.locked ? h("span", { class: "tn-lock", title: "已锁定" }, icon("lock", 13)) : null,
+      channel.locked ? h("span", { class: "tn-lock", title: t("locked") }, icon("lock", 13)) : null,
       h(
         "button",
-        { type: "button", class: "tn-move-btn", "data-tn-move": channel.id, title: "移动到文件夹", "aria-label": `移动 ${channel.name}` },
+        { type: "button", class: "tn-move-btn", "data-tn-move": channel.id, title: t("moveToFolder"), "aria-label": t("moveChannelAria", { name: channel.name }) },
         icon("folderMove", 16),
       ),
     );
@@ -380,7 +387,7 @@
       entry.folderName = folder.name;
       const chevronBtn = entry.chevronSlot.firstElementChild;
       if (chevronBtn && chevronBtn.hasAttribute("data-tn-toggle")) {
-        chevronBtn.setAttribute("aria-label", `${expanded ? "折叠" : "展开"} ${folder.name}`);
+        chevronBtn.setAttribute("aria-label", `${t(expanded ? "collapse" : "expand")} ${folder.name}`);
         chevronBtn.setAttribute("aria-expanded", String(expanded));
         chevronBtn.replaceChildren(icon(expanded ? "chevronDown" : "chevronRight", 16));
       }
@@ -532,13 +539,13 @@
     const query = state.search.trim().toLowerCase();
     if (query) {
       const matched = channels.filter((c) => {
-        const path = c.folderId ? Core.folderPathText(state.library.folders, c.folderId) : "未分类";
+        const path = c.folderId ? Core.folderPathText(state.library.folders, c.folderId) : t("unclassified");
         return `${c.name} ${c.handle || ""} ${path}`.toLowerCase().includes(query);
       });
       if (matched.length) {
         reconcileChildren(panelDom.searchResults, matched.map((c) => renderChannel(c, null)));
       } else {
-        panelDom.searchResults.replaceChildren(h("div", { class: "tn-empty", text: "没有匹配的订阅频道" }));
+        panelDom.searchResults.replaceChildren(h("div", { class: "tn-empty", text: t("noMatchedSubs") }));
       }
       desired.push(panelDom.searchResults);
     } else {
@@ -622,13 +629,13 @@
     const allFolders = flattenFolders(state.library.folders);
     const q = state.moveSearch.trim().toLowerCase();
     const list = h("div", { class: "tn-modal-list" });
-    if (!q || "未分类".includes(q)) {
+    if (!q || t("unclassified").toLowerCase().includes(q)) {
       list.appendChild(
         h(
           "button",
           { type: "button", class: `tn-target-row ${!channel.folderId ? "is-current" : ""}`, "data-tn-target": "" },
           h("span", { class: "tn-folder-glyph" }, icon("inbox", 20)),
-          h("span", { class: "tn-target-name", text: "未分类" }),
+          h("span", { class: "tn-target-name", text: t("unclassified") }),
         ),
       );
     }
@@ -807,7 +814,7 @@
       if (!fabEl) {
         fabEl = h(
           "button",
-          { id: "tubenest-fab", type: "button", title: "打开 TubeNest 订阅文件夹", "aria-label": "打开 TubeNest 订阅文件夹" },
+          { id: "tubenest-fab", type: "button", title: t("fabTitle"), "aria-label": t("fabTitle") },
           icon("folder", 16),
           h("span", { text: "TubeNest" }),
         );
@@ -828,7 +835,9 @@
 
   function syncPanel() {
     syncFab();
-    const guide = document.querySelector("ytd-guide-renderer") || nativeGuideElement();
+    // Only mount inside the real native guide renderer; the outer #guide drawer
+    // can exist before ytd-guide-renderer is upgraded and would bypass our CSS/observers.
+    const guide = document.querySelector("ytd-guide-renderer");
     let panel = document.getElementById("tubenest-panel");
     if (!guide) return;
     if (state.hidden) {
@@ -837,7 +846,7 @@
       return;
     }
     if (!panel) {
-      panel = h("div", { id: "tubenest-panel", role: "navigation", "aria-label": "订阅文件夹" });
+      panel = h("div", { id: "tubenest-panel", role: "navigation", "aria-label": t("sidebarTitle") });
       panel.addEventListener("click", handlePanelClick);
       guide.appendChild(panel);
       renderPanel();
@@ -939,7 +948,7 @@
 
   function waitForNativeGuide(maxMs = 12000) {
     const found = () => {
-      const root = guideRoot();
+      const root = document.querySelector("ytd-guide-renderer");
       return Boolean(root && root.querySelector('a[href^="/@"], a[href^="/channel/"]'));
     };
     if (found()) return Promise.resolve(true);

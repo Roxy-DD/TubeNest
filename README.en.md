@@ -11,6 +11,8 @@
 
 All subscriptions, folders, rules, settings, and API keys stay in `chrome.storage.local` on your device—nothing is sent to any TubeNest server.
 
+> **Fresh installs start with an empty folder list.** New channels land in **Unclassified** until you create folders and add custom keyword rules, use AI sorting to create folders, or import an existing backup. Existing installations and imported backups keep their folders unchanged.
+
 ## Preview
 
 | YouTube Sidebar | Manager |
@@ -31,7 +33,7 @@ Icon previews across light/dark backgrounds and 16–128px sizes are available i
 - **Dual-mode AI Sorting**:
   - **Direct API Key**: OpenAI-compatible `/chat/completions` (including local Ollama), test connection before saving, Clear Key button, optional natural-language preference prompt, automatic chunking (60 channels/batch), and **grouped plan preview with per-item checkboxes**.
   - **External AI via MCP**: Zero-dependency local Node stdio server + `127.0.0.1:3737` loopback bridge for Claude Code, Cursor, Windsurf, etc., with a post-apply banner and one-click undo.
-- **Internationalization (i18n)**: Chrome MV3 `_locales` (`zh_CN` & `en`) plus a live language switcher (`Auto / 中文 / EN`) in the Manager topbar.
+- **Internationalization (i18n)**: Chrome MV3 `_locales` (`zh_CN` & `en`), 208 aligned message keys, and a live language switcher (`Auto / 中文 / EN`) in the Manager topbar covering Manager dialogs/toasts and sidebar labels. Low-level validation/Service Worker error messages remain in Chinese.
 
 ## Quick Start
 
@@ -67,6 +69,7 @@ npm test           # Unit tests (shared / background / mcp)
 npm run test:e2e   # Browser E2E against live youtube.com
 npm run test:all   # Run check + unit + e2e
 npm run bench      # Performance benchmark (174 / 1000 / 5000 channels)
+npm run bench:browser  # Real Chrome/Edge benchmark: manager first paint, DOM, search and filters
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md) for guidelines and release history.

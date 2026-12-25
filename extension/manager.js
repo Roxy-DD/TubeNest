@@ -11,9 +11,8 @@
   const THEME_KEY = "tubenest-theme";
   const SUPPORT_URL = "https://ifdian.net/a/Roxy-DD";
   const SUPPORT_HIDDEN_KEY = "tubenest-support-hidden";
-  const DEFAULT_MCP_ENTRY = "<TubeNest 目录>/mcp-server/server.mjs";
   const MCP_NODE_COMMAND = "node";
-  let mcpEntry = DEFAULT_MCP_ENTRY;
+  let mcpEntry = "";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICON_PATHS = {
@@ -77,7 +76,7 @@
             resolve({ ok: false, error: chrome.runtime.lastError.message });
             return;
           }
-          resolve(response || { ok: false, error: "空响应" });
+          resolve(response || { ok: false, error: t("emptyResponse") });
         });
       } catch (err) {
         resolve({ ok: false, error: err?.message || String(err) });
@@ -91,7 +90,7 @@
         mcpServers: {
           tubenest: {
             command: MCP_NODE_COMMAND,
-            args: [entry || DEFAULT_MCP_ENTRY],
+            args: [entry || t("defaultMcpEntry")],
           },
         },
       },
@@ -146,7 +145,7 @@
   const haystackCache = new WeakMap();
   let lastRenderedIdsKey = null;
   let lastRenderedRefs = [];
-  const VIRTUAL_THRESHOLD = 240;
+  const VIRTUAL_THRESHOLD = 120;
   const VIRTUAL_BUCKET = 40;
   const VIRTUAL_OVERSCAN = 12;
   const virtualView = { active: false, list: [], start: -1, end: -1, rowHeight: 0, scrollerBound: false };
@@ -194,13 +193,13 @@
   }
 
   function folderPath(folderId) {
-    return Core.folderPathText(state.folders, folderId) || "未分类";
+    return Core.folderPathText(state.folders, folderId) || t("unclassified");
   }
 
   function channelHaystack(channel) {
     let cached = haystackCache.get(channel);
     if (cached && cached.folderId === channel.folderId) return cached.text;
-    const path = channel.folderId ? folderPath(channel.folderId) : "未分类";
+    const path = channel.folderId ? folderPath(channel.folderId) : t("unclassified");
     const text = `${channel.name} ${channel.handle || ""} ${path}`.toLocaleLowerCase("zh-CN");
     haystackCache.set(channel, { folderId: channel.folderId, text });
     return text;
@@ -307,7 +306,7 @@
         <button type="button" class="mgr-ai-button" data-action="open-ai">
           ${icon("sparkles", 20)}<span>${esc(t("aiOrganize"))}</span><span class="mgr-ai-count">${inboxCount}</span>
         </button>
-        <nav class="mgr-nav" aria-label="频道库">
+        <nav class="mgr-nav" aria-label="${esc(t("libraryAria"))}">
           <button type="button" class="mgr-nav-item ${ui.scope === "all" ? "is-active" : ""}" data-action="select-scope" data-scope="all">
             ${icon("subscriptions", 20)}<span>${esc(t("allChannels"))}</span><span class="mgr-nav-count">${totalCount}</span>
           </button>
@@ -327,51 +326,51 @@
   }
 
   function statusMeta(channel) {
-    if (!channel.folderId) return { label: "未分类", cls: "pending" };
-    if (channel.locked) return { label: "已锁定", cls: "locked" };
-    if (channel.source === "manual") return { label: "人工", cls: "manual" };
+    if (!channel.folderId) return { label: t("unclassified"), cls: "pending" };
+    if (channel.locked) return { label: t("locked"), cls: "locked" };
+    if (channel.source === "manual") return { label: t("sourceManual"), cls: "manual" };
     if (channel.source === "ai") return { label: "AI", cls: "ai" };
-    if (channel.source === "rule") return { label: "规则", cls: "manual" };
-    return { label: "人工", cls: "manual" };
+    if (channel.source === "rule") return { label: t("sourceRule"), cls: "manual" };
+    return { label: t("sourceManual"), cls: "manual" };
   }
 
   function renderChannelRow(channel) {
     const folder = channel.folderId ? Core.folderById(state.folders, channel.folderId) : null;
-    const path = folder ? folderPath(folder.id) : "未分类";
+    const path = folder ? folderPath(folder.id) : t("unclassified");
     const status = statusMeta(channel);
     const checked = ui.selected.has(channel.id);
     const channelUrl = `https://www.youtube.com${channel.href || channel.id}`;
     return `
       <div class="channel-row ${checked ? "is-selected" : ""}" data-row-id="${esc(channel.id)}" draggable="true">
-        <label class="tn-check-cell" title="选择频道（Shift 连选）"><input type="checkbox" class="tn-row-check" data-action="toggle-select" data-channel="${esc(channel.id)}" ${checked ? "checked" : ""} aria-label="选择 ${esc(channel.name)}" /></label>
-        <a class="tn-channel-avatar-link" href="${esc(channelUrl)}" target="_blank" rel="noopener noreferrer" title="在 YouTube 打开 ${esc(channel.name)}">${avatarMarkup(channel)}</a>
+        <label class="tn-check-cell" title="${esc(t("selectChannelTitle"))}"><input type="checkbox" class="tn-row-check" data-action="toggle-select" data-channel="${esc(channel.id)}" ${checked ? "checked" : ""} aria-label="${esc(t("selectChannelAria", { name: channel.name }))}" /></label>
+        <a class="tn-channel-avatar-link" href="${esc(channelUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(t("openOnYoutube", { name: channel.name }))}">${avatarMarkup(channel)}</a>
         <div class="channel-copy">
           <a class="channel-name tn-channel-link-text" href="${esc(channelUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(channel.name)}">${esc(channel.name)}</a>
           <div class="channel-handle">${esc(channel.handle || channel.href)}</div>
         </div>
         <div class="channel-folder-cell">
-          <button type="button" class="folder-cell folder-cell-btn ${folder ? "" : "is-unassigned"}" data-action="move-channel" data-channel="${esc(channel.id)}" title="移动到文件夹：${esc(path)}">
+          <button type="button" class="folder-cell folder-cell-btn ${folder ? "" : "is-unassigned"}" data-action="move-channel" data-channel="${esc(channel.id)}" title="${esc(t("moveToFolderWithPath", { path }))}">
             ${icon(folder ? "folder" : "inbox", 16)}<span class="folder-path">${esc(path)}</span>${icon("chevronDown", 14)}
           </button>
         </div>
         <div class="channel-status-cell"><span class="status-badge is-${status.cls}">${status.label}</span></div>
-        <button type="button" class="lock-button ${channel.locked ? "is-locked" : ""}" data-action="toggle-lock" data-channel="${esc(channel.id)}" title="${channel.locked ? "解除锁定" : "锁定频道"}" aria-label="${channel.locked ? "解除锁定" : "锁定频道"} ${esc(channel.name)}">${icon(channel.locked ? "lock" : "lockOpen", 18)}</button>
+        <button type="button" class="lock-button ${channel.locked ? "is-locked" : ""}" data-action="toggle-lock" data-channel="${esc(channel.id)}" title="${esc(channel.locked ? t("unlockChannel") : t("lockChannel"))}" aria-label="${esc(channel.locked ? t("unlockChannel") : t("lockChannel"))} ${esc(channel.name)}">${icon(channel.locked ? "lock" : "lockOpen", 18)}</button>
       </div>`;
   }
 
   function emptyListMarkup() {
-    let title = "没有匹配的频道";
-    let text = "换个关键词或筛选条件试试";
+    let title = t("noMatchedTitle");
+    let text = t("noMatchedText");
     let cta = "";
     if (!channelsArray().length) {
-      title = "频道库为空";
-      text = "打开 YouTube 并启用 TubeNest 后会自动同步订阅";
-      cta = `<a class="yt-filled-button tn-empty-cta" href="https://www.youtube.com/feed/channels" target="_blank" rel="noopener noreferrer">打开 YouTube 同步订阅</a>`;
+      title = t("emptyLibraryTitle");
+      text = t("emptyLibraryText");
+      cta = `<a class="yt-filled-button tn-empty-cta" href="https://www.youtube.com/feed/channels" target="_blank" rel="noopener noreferrer">${esc(t("emptyLibraryCta"))}</a>`;
     } else if (ui.filter === "inbox" && !channelsArray().some((c) => !c.folderId)) {
-      title = "没有未分类频道";
+      title = t("emptyInboxTitle");
       text = "";
     } else if (ui.filter === "locked" && !channelsArray().some((c) => c.locked)) {
-      title = "没有锁定的频道";
+      title = t("emptyLockedTitle");
       text = "";
     }
     return `<div class="list-empty"><span class="list-empty-icon">${icon(ui.filter === "inbox" ? "check" : "search", 24)}</span><strong>${title}</strong>${text ? `<span>${esc(text)}</span>` : ""}${cta}</div>`;
@@ -381,7 +380,7 @@
     const count = ui.selected.size;
     if (!count) return "";
     return `
-      <div class="tn-batch-bar" role="region" aria-label="批量操作">
+      <div class="tn-batch-bar" role="region" aria-label="${esc(t("batchActionsAria"))}">
         <span class="tn-batch-count">${esc(t("batchSelected", { count }))}</span>
         <div class="tn-batch-actions">
           <button type="button" class="mgr-text-btn" data-action="batch-move">${icon("folderMove", 16)}<span>${esc(t("batchMove"))}</span></button>
@@ -410,11 +409,19 @@
     return list.map(renderChannelRow).join("");
   }
 
+  function virtualSliceMarkup(list, start, end, rowHeight = 65) {
+    return (
+      `<div class="tn-vspacer" style="height:${Math.round(start * rowHeight)}px" aria-hidden="true"></div>` +
+      list.slice(start, end).map(renderChannelRow).join("") +
+      `<div class="tn-vspacer" style="height:${Math.round((list.length - end) * rowHeight)}px" aria-hidden="true"></div>`
+    );
+  }
+
   function renderContent() {
     const scope = ui.scope;
     const folder = Core.folderById(state.folders, scope);
     const children = folder ? Core.childFolders(state.folders, folder.id) : [];
-    const title = scope === "all" ? "全部频道" : scope === "inbox" ? "未分类" : folder?.name || "全部频道";
+    const title = scope === "all" ? t("allChannels") : scope === "inbox" ? t("unclassified") : folder?.name || t("allChannels");
     const visible = visibleChannels();
     const allSelected = visible.length > 0 && visible.every((c) => ui.selected.has(c.id));
     const subfolders = children.length
@@ -429,27 +436,31 @@
       : "";
     const folderActions = folder
       ? `<div class="mgr-page-actions">
-           <button type="button" class="mgr-text-btn" data-action="rename-folder" data-id="${esc(folder.id)}">${icon("edit", 16)}<span>编辑</span></button>
-           <button type="button" class="mgr-text-btn is-danger" data-action="delete-folder" data-id="${esc(folder.id)}">${icon("trash", 16)}<span>删除</span></button>
+           <button type="button" class="mgr-text-btn" data-action="rename-folder" data-id="${esc(folder.id)}">${icon("edit", 16)}<span>${esc(t("edit"))}</span></button>
+           <button type="button" class="mgr-text-btn is-danger" data-action="delete-folder" data-id="${esc(folder.id)}">${icon("trash", 16)}<span>${esc(t("delete"))}</span></button>
          </div>`
       : "";
+    const useVirtual = visible.length > VIRTUAL_THRESHOLD;
+    const initialVirtualEnd = Math.min(visible.length, VIRTUAL_BUCKET + 40 + VIRTUAL_OVERSCAN);
+    const listHtml = useVirtual ? virtualSliceMarkup(visible, 0, initialVirtualEnd) : renderChannelList(visible);
+    const vsliceAttr = useVirtual ? ` data-vslice="0:${initialVirtualEnd}"` : "";
     const html = `
       ${renderMcpNotice()}
-      <div class="mgr-page-head"><div class="mgr-page-title"><h1>${esc(title)}</h1><span id="list-count" class="mgr-count">${visible.length} 个频道</span></div>${folderActions}</div>
+      <div class="mgr-page-head"><div class="mgr-page-title"><h1>${esc(title)}</h1><span id="list-count" class="mgr-count">${esc(t("channelCount", { count: visible.length }))}</span></div>${folderActions}</div>
       ${subfolders}
       <div class="mgr-toolbar">
-        <div class="filter-tabs" role="group" aria-label="筛选频道">
-          <button type="button" class="${ui.filter === "all" ? "is-active" : ""}" data-action="set-filter" data-filter="all">全部</button>
-          <button type="button" class="${ui.filter === "inbox" ? "is-active" : ""}" data-action="set-filter" data-filter="inbox">未分类</button>
-          <button type="button" class="${ui.filter === "locked" ? "is-active" : ""}" data-action="set-filter" data-filter="locked">已锁定</button>
-          <button type="button" class="${ui.filter === "rule" ? "is-active" : ""}" data-action="set-filter" data-filter="rule">规则</button>
+        <div class="filter-tabs" role="group" aria-label="${esc(t("filterAria"))}">
+          <button type="button" class="${ui.filter === "all" ? "is-active" : ""}" data-action="set-filter" data-filter="all">${esc(t("filterAll"))}</button>
+          <button type="button" class="${ui.filter === "inbox" ? "is-active" : ""}" data-action="set-filter" data-filter="inbox">${esc(t("unclassified"))}</button>
+          <button type="button" class="${ui.filter === "locked" ? "is-active" : ""}" data-action="set-filter" data-filter="locked">${esc(t("locked"))}</button>
+          <button type="button" class="${ui.filter === "rule" ? "is-active" : ""}" data-action="set-filter" data-filter="rule">${esc(t("sourceRule"))}</button>
           <button type="button" class="${ui.filter === "ai" ? "is-active" : ""}" data-action="set-filter" data-filter="ai">AI</button>
-          <button type="button" class="${ui.filter === "manual" ? "is-active" : ""}" data-action="set-filter" data-filter="manual">人工</button>
+          <button type="button" class="${ui.filter === "manual" ? "is-active" : ""}" data-action="set-filter" data-filter="manual">${esc(t("sourceManual"))}</button>
         </div>
         <div class="mgr-toolbar-right">
           <button type="button" class="mgr-text-btn" data-action="open-rules" title="${esc(t("rulesManage"))}">${esc(t("rulesManage"))}</button>
           <button type="button" class="mgr-text-btn" data-action="reapply-rules" title="${esc(t("reapplyRules"))}">${esc(t("reapplyRules"))}</button>
-          <select id="channel-sort" class="tn-sort-select" aria-label="排序方式">
+          <select id="channel-sort" class="tn-sort-select" aria-label="${esc(t("sortAria"))}">
             <option value="default" ${ui.sort === "default" ? "selected" : ""}>${esc(t("sortDefault"))}</option>
             <option value="name" ${ui.sort === "name" ? "selected" : ""}>${esc(t("sortName"))}</option>
             <option value="recent" ${ui.sort === "recent" ? "selected" : ""}>${esc(t("sortRecent"))}</option>
@@ -459,14 +470,21 @@
       ${renderBatchBar()}
       <section class="channel-panel" aria-label="${esc(title)}">
         <div class="channel-table-head">
-          <label class="tn-check-cell" title="全选当前列表"><input type="checkbox" class="tn-select-all" data-action="toggle-select-all" ${allSelected ? "checked" : ""} aria-label="全选当前列表" /></label>
-          <span></span><span>频道</span><span>文件夹</span><span>来源</span><span></span>
+          <label class="tn-check-cell" title="${esc(t("selectAllTitle"))}"><input type="checkbox" class="tn-select-all" data-action="toggle-select-all" ${allSelected ? "checked" : ""} aria-label="${esc(t("selectAllTitle"))}" /></label>
+          <span></span><span>${esc(t("colChannel"))}</span><span>${esc(t("colFolder"))}</span><span>${esc(t("colSource"))}</span><span></span>
         </div>
-        <div id="channel-list" class="channel-list">${renderChannelList(visible)}</div>
+        <div id="channel-list" class="channel-list"${vsliceAttr}>${listHtml}</div>
       </section>`;
     lastRenderedIdsKey = visible.map((c) => c.id).join("\u0001");
     lastRenderedRefs = visible.slice();
     resetVirtualTracking();
+    if (useVirtual) {
+      virtualView.active = true;
+      virtualView.list = visible;
+      virtualView.start = 0;
+      virtualView.end = initialVirtualEnd;
+      virtualView.rowHeight = 65;
+    }
     return html;
   }
 
@@ -561,10 +579,7 @@
       if (dirty) lastRenderedRefs = list.slice();
       return;
     }
-    const sliceHtml =
-      `<div class="tn-vspacer" style="height:${Math.round(slice.start * rh)}px" aria-hidden="true"></div>` +
-      list.slice(slice.start, slice.end).map(renderChannelRow).join("") +
-      `<div class="tn-vspacer" style="height:${Math.round((list.length - slice.end) * rh)}px" aria-hidden="true"></div>`;
+    const sliceHtml = virtualSliceMarkup(list, slice.start, slice.end, rh);
     container.innerHTML = sliceHtml;
     container.dataset.vslice = `${slice.start}:${slice.end}`;
     virtualView.start = slice.start;
@@ -581,7 +596,7 @@
       return;
     }
     const list = visibleChannels();
-    if (countEl) countEl.textContent = `${list.length} 个频道`;
+    if (countEl) countEl.textContent = t("channelCount", { count: list.length });
     document.querySelectorAll(".filter-tabs button").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.filter === ui.filter);
     });
@@ -664,7 +679,7 @@
         <div class="tn-manager-modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
           <header class="tn-modal-head">
             <h2>${esc(title)}</h2>
-            <button type="button" class="drawer-close" data-action="close-modal" aria-label="关闭">${icon("x", 20)}</button>
+            <button type="button" class="drawer-close" data-action="close-modal" aria-label="${esc(t("close"))}">${icon("x", 20)}</button>
           </header>
           <div class="tn-modal-body">${body}</div>
           ${footer ? `<footer class="tn-modal-foot">${footer}</footer>` : ""}
@@ -704,7 +719,7 @@
           )
           .join("")}</div>`
       : "";
-    const lockedNote = summary.skippedLocked ? `<div class="tn-plan-note">${summary.skippedLocked} 个已锁定频道不会被修改</div>` : "";
+    const lockedNote = summary.skippedLocked ? `<div class="tn-plan-note">${esc(t("planLockedNote", { count: summary.skippedLocked }))}</div>` : "";
     return modalShell(t("planPreview"), `${newFolders}${assignments}${lockedNote}`, `${actionsHtml}`);
   }
 
@@ -721,10 +736,10 @@
         .map(({ folder, depth }) => `<option value="${esc(folder.id)}" ${m.parentId === folder.id ? "selected" : ""}>${"　".repeat(depth)}${esc(folder.name)}</option>`)
         .join("");
       html = modalShell(
-        "新建文件夹",
-        `<label class="tn-field"><span>名称</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name || "")}" placeholder="文件夹名称" autocomplete="off" /></label>
-         <label class="tn-field"><span>父文件夹</span><select id="folder-parent-select"><option value="">顶层</option>${options}</select></label>`,
-        `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-filled-button" data-action="submit-folder" data-mode="new">创建</button>`,
+        esc(t("newFolder")),
+        `<label class="tn-field"><span>${esc(t("nameLabel"))}</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name || "")}" placeholder="${esc(t("folderNamePlaceholder"))}" autocomplete="off" /></label>
+         <label class="tn-field"><span>${esc(t("parentFolder"))}</span><select id="folder-parent-select"><option value="">${esc(t("topLevel"))}</option>${options}</select></label>`,
+        `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button><button type="button" class="yt-filled-button" data-action="submit-folder" data-mode="new">${esc(t("create"))}</button>`,
       );
     } else if (m.type === "rename-folder") {
       const folder = Core.folderById(state.folders, m.id);
@@ -734,10 +749,10 @@
         .map(({ folder: f, depth }) => `<option value="${esc(f.id)}" ${(m.parentId ?? folder?.parentId ?? "") === f.id ? "selected" : ""}>${"　".repeat(depth)}${esc(f.name)}</option>`)
         .join("");
       html = modalShell(
-        "编辑文件夹",
-        `<label class="tn-field"><span>名称</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name ?? folder?.name ?? "")}" autocomplete="off" /></label>
-         <label class="tn-field"><span>父文件夹</span><select id="folder-parent-select"><option value="" ${!(m.parentId ?? folder?.parentId) ? "selected" : ""}>顶层</option>${options}</select></label>`,
-        `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-filled-button" data-action="submit-folder" data-mode="rename" data-id="${esc(m.id)}">保存</button>`,
+        esc(t("editFolderTitle")),
+        `<label class="tn-field"><span>${esc(t("nameLabel"))}</span><input id="folder-name-input" type="text" maxlength="40" value="${esc(m.name ?? folder?.name ?? "")}" autocomplete="off" /></label>
+         <label class="tn-field"><span>${esc(t("parentFolder"))}</span><select id="folder-parent-select"><option value="" ${!(m.parentId ?? folder?.parentId) ? "selected" : ""}>${esc(t("topLevel"))}</option>${options}</select></label>`,
+        `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button><button type="button" class="yt-filled-button" data-action="submit-folder" data-mode="rename" data-id="${esc(m.id)}">${esc(t("save"))}</button>`,
       );
     } else if (m.type === "rules") {
       const folderOptions = flattenFolders()
@@ -749,13 +764,13 @@
               (r) => `<div class="tn-plan-row"><strong>${esc(r.keyword)}</strong>${icon("chevronRight", 14)}<span>${esc(folderPath(r.folderId))}</span><button type="button" class="mgr-text-btn is-danger" data-action="delete-rule" data-id="${esc(r.id)}">${icon("trash", 14)}</button></div>`,
             )
             .join("")
-        : `<p class="tn-plan-note">暂无自定义规则。添加关键词后，同步新订阅或点击「规则分类」时会优先匹配。</p>`;
+        : `<p class="tn-plan-note">${esc(t("rulesEmpty"))}</p>`;
       html = modalShell(
         t("rulesManage"),
         `<div class="tn-rule-add">
-           <input id="rule-keyword-input" type="text" placeholder="关键词（如 python / rust）" maxlength="80" />
+           <input id="rule-keyword-input" type="text" placeholder="${esc(t("ruleKeywordPlaceholder"))}" maxlength="80" />
            <select id="rule-folder-select">${folderOptions}</select>
-           <button type="button" class="yt-filled-button" data-action="add-rule">添加</button>
+           <button type="button" class="yt-filled-button" data-action="add-rule">${esc(t("add"))}</button>
          </div>
          <div class="tn-plan-section">${ruleRows}</div>`,
         `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`,
@@ -771,19 +786,19 @@
         )
         .join("");
       html = modalShell(
-        `批量移动到文件夹（${count} 个频道）`,
+        esc(t("batchMoveTitle", { count })),
         `<div class="tn-pick-list">
-           <button type="button" class="tn-pick-row" data-action="pick-batch-folder" data-folder="">${icon("inbox", 18)}<span class="tn-pick-name">未分类</span></button>
+           <button type="button" class="tn-pick-row" data-action="pick-batch-folder" data-folder="">${icon("inbox", 18)}<span class="tn-pick-name">${esc(t("unclassified"))}</span></button>
            ${rows}
          </div>`,
       );
     } else if (m.type === "delete-folder") {
       const folder = Core.folderById(state.folders, m.id);
-      const fallback = folder?.parentId ? folderPath(folder.parentId) : "未分类";
+      const fallback = folder?.parentId ? folderPath(folder.parentId) : t("unclassified");
       html = modalShell(
-        "删除文件夹",
-        `<p class="tn-confirm-text">删除「${esc(folder?.name || "")}」及其子文件夹？<br/>其中的频道会移动到「${esc(fallback)}」。</p>`,
-        `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-danger-button" data-action="confirm-delete-folder" data-id="${esc(m.id)}">删除</button>`,
+        esc(t("deleteFolderTitle")),
+        `<p class="tn-confirm-text">${t("deleteFolderConfirm", { name: esc(folder?.name || ""), fallback: esc(fallback) })}</p>`,
+        `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button><button type="button" class="yt-danger-button" data-action="confirm-delete-folder" data-id="${esc(m.id)}">${esc(t("delete"))}</button>`,
       );
     } else if (m.type === "move-channel") {
       const channel = state.channels[m.channelId];
@@ -796,130 +811,134 @@
         )
         .join("");
       html = modalShell(
-        "移动到文件夹",
+        esc(t("moveToFolder")),
         `<div class="tn-pick-channel">${channel ? `${avatarMarkup(channel, "tn-pick-avatar")}<span>${esc(channel.name)}</span>` : ""}</div>
          <div class="tn-pick-list">
-           <button type="button" class="tn-pick-row ${channel && !channel.folderId ? "is-current" : ""}" data-action="pick-folder" data-channel="${esc(m.channelId)}" data-folder="">${icon("inbox", 18)}<span class="tn-pick-name">未分类</span></button>
+           <button type="button" class="tn-pick-row ${channel && !channel.folderId ? "is-current" : ""}" data-action="pick-folder" data-channel="${esc(m.channelId)}" data-folder="">${icon("inbox", 18)}<span class="tn-pick-name">${esc(t("unclassified"))}</span></button>
            ${rows}
          </div>`,
       );
     } else if (m.type === "export") {
       html = modalShell(
-        "导出",
+        esc(t("exportTitle")),
         `<div class="tn-export-options">
            <button type="button" class="tn-export-option" data-action="export-backup">
              <span class="tn-export-icon">${icon("download", 22)}</span>
-             <span><strong>备份 JSON</strong><small>完整文件夹和频道归属，可恢复</small></span>
+             <span><strong>${esc(t("backupJsonTitle"))}</strong><small>${esc(t("backupJsonDesc"))}</small></span>
            </button>
            <button type="button" class="tn-export-option" data-action="export-task">
              <span class="tn-export-icon">${icon("downloadTask", 22)}</span>
-             <span><strong>AI 任务包</strong><small>交给外部 AI，返回分类方案 JSON</small></span>
+             <span><strong>${esc(t("aiTaskTitle"))}</strong><small>${esc(t("aiTaskDesc"))}</small></span>
            </button>
          </div>`,
-        `<button type="button" class="ghost-button" data-action="close-modal">取消</button>`,
+        `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button>`,
       );
     } else if (m.type === "import-plan") {
-      html = renderPlanSummary(m.plan, `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-filled-button" data-action="apply-plan">应用</button>`);
+      html = renderPlanSummary(m.plan, `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button><button type="button" class="yt-filled-button" data-action="apply-plan">${esc(t("apply"))}</button>`);
     } else if (m.type === "import-library") {
       const validated = Core.validateLibrary(m.data);
       if (!validated.ok) {
-        html = modalShell("导入备份", `<div class="tn-modal-error">${esc(validated.error)}</div>`, `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>`);
+        html = modalShell(t("importBackupTitle"), `<div class="tn-modal-error">${esc(validated.error)}</div>`, `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`);
       } else {
         const backupState = validated.state;
         const folderCount = backupState.folders.length;
         const channelCount = Object.keys(backupState.channels).length;
         html = modalShell(
-          "导入备份",
-          `<p class="tn-confirm-text">文件中包含 ${folderCount} 个文件夹、${channelCount} 个频道。</p>
-           <p class="tn-plan-note">合并会保留现有频道和人工归属，仅补充缺失内容；替换会用文件内容覆盖当前频道库。</p>`,
-          `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="ghost-button" data-action="apply-import" data-mode="merge">合并导入</button><button type="button" class="yt-danger-button" data-action="apply-import" data-mode="replace">替换全部</button>`,
+          esc(t("importBackupTitle")),
+          `<p class="tn-confirm-text">${esc(t("importSummary", { folders: folderCount, channels: channelCount }))}</p>
+           <p class="tn-plan-note">${esc(t("importNote"))}</p>`,
+          `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button><button type="button" class="ghost-button" data-action="apply-import" data-mode="merge">${esc(t("mergeImport"))}</button><button type="button" class="yt-danger-button" data-action="apply-import" data-mode="replace">${esc(t("replaceAllImport"))}</button>`,
         );
       }
     } else if (m.type === "ai") {
       if (m.plan) {
-        html = renderPlanSummary(m.plan, `<button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="button" class="yt-filled-button" data-action="apply-plan">应用</button>`);
+        html = renderPlanSummary(m.plan, `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button><button type="button" class="yt-filled-button" data-action="apply-plan">${esc(t("apply"))}</button>`);
       } else if (m.loading) {
         html = modalShell(
-          "AI 整理",
-          `<div class="tn-ai-loading"><span class="tn-ai-orb">${icon("sparkles", 22)}</span><span>正在分析未分类频道…</span></div>`,
+          esc(t("aiOrganize")),
+          `<div class="tn-ai-loading"><span class="tn-ai-orb">${icon("sparkles", 22)}</span><span>${esc(t("aiAnalyzing"))}</span></div>`,
         );
       } else {
         const settings = m.settings;
         const mcpSettings = m.mcpSettings;
         const mode = m.mode === "mcp" ? "mcp" : "api";
         const inboxCount = channelsArray().filter((c) => !c.folderId && !c.locked).length;
-        const tabs = `<div class="tn-ai-modes" role="tablist" aria-label="选择 AI 整理方式">
-          <button type="button" class="tn-ai-mode ${mode === "api" ? "is-active" : ""}" data-action="ai-mode" data-mode="api" role="tab" aria-selected="${mode === "api"}">${icon("key", 18)}<span><strong>API Key 直连</strong><small>扩展内分析</small></span></button>
-          <button type="button" class="tn-ai-mode ${mode === "mcp" ? "is-active" : ""}" data-action="ai-mode" data-mode="mcp" role="tab" aria-selected="${mode === "mcp"}">${icon("mcp", 18)}<span><strong>MCP 外部 AI</strong><small>接入 AI IDE</small></span></button>
+        const tabs = `<div class="tn-ai-modes" role="tablist" aria-label="${esc(t("aiModesAria"))}">
+          <button type="button" class="tn-ai-mode ${mode === "api" ? "is-active" : ""}" data-action="ai-mode" data-mode="api" role="tab" aria-selected="${mode === "api"}">${icon("key", 18)}<span><strong>${esc(t("aiModeApiTitle"))}</strong><small>${esc(t("aiModeApiDesc"))}</small></span></button>
+          <button type="button" class="tn-ai-mode ${mode === "mcp" ? "is-active" : ""}" data-action="ai-mode" data-mode="mcp" role="tab" aria-selected="${mode === "mcp"}">${icon("mcp", 18)}<span><strong>${esc(t("aiModeMcpTitle"))}</strong><small>${esc(t("aiModeMcpDesc"))}</small></span></button>
         </div>`;
         const notice = m.notice ? `<div class="tn-modal-notice">${esc(m.notice)}</div>` : "";
         const error = m.error ? `<div class="tn-modal-error">${esc(m.error)}</div>` : "";
         if (mode === "mcp") {
           let body = "";
           if (!mcpSettings) {
-            body = `<div class="tn-ai-loading"><span class="tn-ai-orb">${icon("mcp", 20)}</span><span>读取 MCP 设置…</span></div>`;
+            body = `<div class="tn-ai-loading"><span class="tn-ai-orb">${icon("mcp", 20)}</span><span>${esc(t("mcpLoadingSettings"))}</span></div>`;
           } else {
             const status = mcpSettings.connected
-              ? `<div class="tn-modal-notice">已连接。现在可以在 AI IDE 中读取并整理频道。</div>`
-              : `<div class="tn-mcp-status">${icon("info", 16)}<span>未连接。先在终端运行 <code>node mcp-server/server.mjs</code>，再启用并保存本地桥接。</span></div>`;
+              ? `<div class="tn-modal-notice">${esc(t("mcpConnectedNotice"))}</div>`
+              : `<div class="tn-mcp-status">${icon("info", 16)}<span>${t("mcpDisconnectedNotice", { cmd: "node mcp-server/server.mjs" })}</span></div>`;
             body = `${status}
-              <label class="tn-check-row"><input id="mcp-enabled" type="checkbox" ${mcpSettings.enabled ? "checked" : ""}/><span>启用本地 MCP 桥接</span></label>
-        <label class="tn-field"><span>桥接地址</span><input id="mcp-url" type="text" value="${esc(mcpSettings.url)}" placeholder="http://127.0.0.1:3737" spellcheck="false" /></label>
-        <label class="tn-field"><span>MCP 服务路径（server.mjs）</span><input id="mcp-entry" type="text" value="${esc(mcpSettings.entry || "")}" placeholder="${esc(DEFAULT_MCP_ENTRY)}" spellcheck="false" /></label>
+              <label class="tn-check-row"><input id="mcp-enabled" type="checkbox" ${mcpSettings.enabled ? "checked" : ""}/><span>${esc(t("enableMcpBridge"))}</span></label>
+        <label class="tn-field"><span>${esc(t("bridgeAddress"))}</span><input id="mcp-url" type="text" value="${esc(mcpSettings.url)}" placeholder="http://127.0.0.1:3737" spellcheck="false" /></label>
+        <label class="tn-field"><span>${esc(t("mcpServerPath"))}</span><input id="mcp-entry" type="text" value="${esc(mcpSettings.entry || "")}" placeholder="${esc(t("defaultMcpEntry"))}" spellcheck="false" /></label>
               <div class="tn-ai-actions">
-                <button type="button" class="ghost-button" data-action="refresh-mcp">刷新状态</button>
-                <button type="button" class="yt-filled-button" data-action="save-mcp">保存并连接</button>
+                <button type="button" class="ghost-button" data-action="refresh-mcp">${esc(t("refreshStatus"))}</button>
+                <button type="button" class="yt-filled-button" data-action="save-mcp">${esc(t("saveAndConnect"))}</button>
               </div>
               <div class="tn-mcp-guide">
-                <strong>让 AI IDE 直接整理</strong>
-                <p>在 Claude Code、Cursor、Windsurf 等工具中添加下面的 MCP 服务，然后对它说「整理我的 YouTube 订阅」。</p>
-                <p>外部 AI 通过本地桥接读取候选频道，生成并提交分类方案；方案由扩展校验并应用，可在整理中心撤销。无需填写 API Key。</p>
+                <strong>${esc(t("mcpGuideTitle"))}</strong>
+                <p>${esc(t("mcpGuideP1"))}</p>
+                <p>${esc(t("mcpGuideP2"))}</p>
               </div>`;
             body += `<div class="tn-mcp-config">
-                <div class="tn-mcp-config-head"><strong>MCP 配置代码</strong><button type="button" class="tn-copy-btn" data-action="copy-mcp-config">复制配置</button></div>
+                <div class="tn-mcp-config-head"><strong>${esc(t("mcpConfigTitle"))}</strong><button type="button" class="tn-copy-btn" data-action="copy-mcp-config">${esc(t("copyConfig"))}</button></div>
                 <pre><code id="mcp-config-code">${esc(mcpConfigText())}</code></pre>
-                <p class="tn-plan-note">把这段 JSON 放到 IDE 的 MCP 配置中。上面的「MCP 服务路径」填写本机 <code>mcp-server/server.mjs</code> 的绝对路径，保存后会自动写入配置代码；若 IDE 找不到 <code>node</code>，把 <code>command</code> 改成 Node 可执行文件的绝对路径。</p>
+                <p class="tn-plan-note">${t("mcpConfigHint")}</p>
               </div>`;
           }
           html = modalShell(
-            "AI 整理",
+            esc(t("aiOrganize")),
             `${tabs}${notice}${error}${body}`,
-            `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>`,
+            `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`,
           );
         } else if (!settings) {
           html = modalShell(
-            "AI 整理",
-            `${tabs}<div class="tn-ai-loading"><span class="tn-ai-orb">${icon("sparkles", 22)}</span><span>读取设置…</span></div>`,
-            `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>`,
+            esc(t("aiOrganize")),
+            `${tabs}<div class="tn-ai-loading"><span class="tn-ai-orb">${icon("sparkles", 22)}</span><span>${esc(t("loadingSettings"))}</span></div>`,
+            `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`,
           );
         } else if (!settings.hasKey || m.showSettings) {
+          const draft = m.draft || {};
+          const draftBaseUrl = draft.baseUrl !== undefined ? draft.baseUrl : settings?.baseUrl || "https://api.openai.com/v1";
+          const draftModel = draft.model !== undefined ? draft.model : settings?.model || "gpt-4o-mini";
+          const draftKey = draft.apiKey !== undefined ? draft.apiKey : "";
           html = modalShell(
-            "AI 整理",
+            esc(t("aiOrganize")),
             `${tabs}${notice}${error}
-             <div class="tn-ai-summary">${icon("sparkles", 22)}<div><strong>API Key 直连</strong><span>填写 OpenAI 兼容接口，由扩展内发起分析</span></div></div>
-             <label class="tn-field"><span>接口地址</span><input id="ai-base-url" type="url" value="${esc(settings?.baseUrl || "https://api.openai.com/v1")}" placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
-             <label class="tn-field"><span>模型</span><input id="ai-model" type="text" value="${esc(settings?.model || "gpt-4o-mini")}" placeholder="模型名称" spellcheck="false" /></label>
-             <label class="tn-field"><span>API Key</span><input id="ai-key" type="password" value="" placeholder="${settings?.hasKey ? "已保存，留空保持不变" : "sk-..."}" autocomplete="off" spellcheck="false" /></label>
+             <div class="tn-ai-summary">${icon("sparkles", 22)}<div><strong>${esc(t("aiModeApiTitle"))}</strong><span>${esc(t("apiSummaryDesc"))}</span></div></div>
+             <label class="tn-field"><span>${esc(t("endpointLabel"))}</span><input id="ai-base-url" type="url" value="${esc(draftBaseUrl)}" placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
+             <label class="tn-field"><span>${esc(t("modelLabel"))}</span><input id="ai-model" type="text" value="${esc(draftModel)}" placeholder="${esc(t("modelPlaceholder"))}" spellcheck="false" /></label>
+             <label class="tn-field"><span>${esc(t("apiKeyLabel"))}</span><input id="ai-key" type="password" value="${esc(draftKey)}" placeholder="${esc(settings?.hasKey ? t("apiKeySavedPlaceholder") : "sk-...")}" autocomplete="off" spellcheck="false" /></label>
              <div class="tn-ai-actions">
-               ${settings.hasKey ? `<button type="button" class="ghost-button is-danger" data-action="clear-ai-key">清除 Key</button>` : ""}
-               <button type="button" class="ghost-button" data-action="test-ai">测试连接</button>
-               <button type="button" class="yt-filled-button" data-action="save-ai">保存</button>
+               ${settings.hasKey ? `<button type="button" class="ghost-button is-danger" data-action="clear-ai-key">${esc(t("clearKey"))}</button>` : ""}
+               <button type="button" class="ghost-button" data-action="test-ai">${esc(t("testConnection"))}</button>
+               <button type="button" class="yt-filled-button" data-action="save-ai">${esc(t("save"))}</button>
              </div>
-             ${settings.hasKey && m.showSettings ? `<button type="button" class="tn-link-button" data-action="toggle-ai-settings">返回 API 整理</button>` : ""}`,
-            settings.hasKey ? `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>` : `<button type="button" class="ghost-button" data-action="close-modal">取消</button>`,
+             ${settings.hasKey && m.showSettings ? `<button type="button" class="tn-link-button" data-action="toggle-ai-settings">${esc(t("backToApi"))}</button>` : ""}`,
+            settings.hasKey ? `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>` : `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("cancel"))}</button>`,
           );
         } else {
           html = modalShell(
-            "AI 整理",
+            esc(t("aiOrganize")),
             `${tabs}${notice}${error}
-             <div class="tn-ai-summary">${icon("sparkles", 22)}<div><strong>${m.channelIds?.length ? `${m.channelIds.length} 个已选频道` : `${inboxCount} 个未分类频道`}</strong><span>${esc(settings.model)} · ${esc(settings.baseUrl)}</span></div></div>
+             <div class="tn-ai-summary">${icon("sparkles", 22)}<div><strong>${esc(m.channelIds?.length ? t("selectedChannels", { count: m.channelIds.length }) : t("unclassifiedChannels", { count: inboxCount }))}</strong><span>${esc(settings.model)} · ${esc(settings.baseUrl)}</span></div></div>
              <label class="tn-field"><span>${esc(t("aiPreferenceLabel"))}</span><input id="ai-preference" type="text" maxlength="300" placeholder="${esc(t("aiPreferencePlaceholder"))}" value="${esc(m.preference || "")}" /></label>
              <div class="tn-ai-actions">
-               <button type="button" class="ghost-button" data-action="toggle-ai-settings">设置</button>
-               <button type="button" class="yt-filled-button" data-action="run-ai" ${m.channelIds?.length || inboxCount ? "" : "disabled"}>开始分析</button>
+               <button type="button" class="ghost-button" data-action="toggle-ai-settings">${esc(t("settings"))}</button>
+               <button type="button" class="yt-filled-button" data-action="run-ai" ${m.channelIds?.length || inboxCount ? "" : "disabled"}>${esc(t("startAnalysis"))}</button>
              </div>
-             <button type="button" class="tn-link-button" data-action="export-task-from-ai">导出 AI 任务包，交给外部 AI</button>`,
-            `<button type="button" class="ghost-button" data-action="close-modal">关闭</button>`,
+             <button type="button" class="tn-link-button" data-action="export-task-from-ai">${esc(t("exportTaskFromAi"))}</button>`,
+            `<button type="button" class="ghost-button" data-action="close-modal">${esc(t("close"))}</button>`,
           );
         }
       }
@@ -934,7 +953,7 @@
   function showToast(message, undo = false) {
     const root = document.getElementById("toast-root");
     clearTimeout(toastTimer);
-    root.innerHTML = `<div class="toast"><span class="toast-message">${esc(message)}</span>${undo ? `<button type="button" class="toast-undo" data-action="undo">撤销</button>` : ""}</div>`;
+    root.innerHTML = `<div class="toast"><span class="toast-message">${esc(message)}</span>${undo ? `<button type="button" class="toast-undo" data-action="undo">${esc(t("undo"))}</button>` : ""}</div>`;
     toastTimer = setTimeout(() => {
       root.innerHTML = "";
     }, undo ? 8000 : 3000);
@@ -971,10 +990,10 @@
     const [res, mcpRes] = await Promise.all([send({ type: "getAiSettings" }), send({ type: "getMcpSettings" })]);
     if (!ui.modal || ui.modal.type !== "ai") return;
     if (res.ok) ui.modal.settings = res.settings;
-    else ui.modal.error = res.error || "无法读取设置";
+    else ui.modal.error = res.error || t("loadSettingsFailed");
     if (mcpRes.ok) {
       ui.modal.mcpSettings = mcpRes.settings;
-      mcpEntry = mcpRes.settings.entry || DEFAULT_MCP_ENTRY;
+      mcpEntry = mcpRes.settings.entry || t("defaultMcpEntry");
     }
     if (!preferredMode) {
       ui.modal.mode = ui.modal.settings?.hasKey ? "api" : ui.modal.mcpSettings?.connected || ui.modal.mcpSettings?.enabled ? "mcp" : "api";
@@ -990,13 +1009,13 @@
     if (ui.modal !== modal) return;
     if (res.ok) {
       modal.mcpSettings = res.settings;
-      mcpEntry = res.settings.entry || DEFAULT_MCP_ENTRY;
+      mcpEntry = res.settings.entry || t("defaultMcpEntry");
       if (showSaved) {
         modal.error = null;
-        modal.notice = "MCP 设置已保存";
+        modal.notice = t("mcpSettingsSaved");
       }
     } else {
-      modal.error = res.error || "无法读取 MCP 设置";
+      modal.error = res.error || t("mcpSettingsReadFailed");
       modal.notice = null;
     }
     renderModal();
@@ -1008,47 +1027,55 @@
     const baseUrl = document.getElementById("ai-base-url")?.value.trim() || "";
     const model = document.getElementById("ai-model")?.value.trim() || "";
     const apiKey = document.getElementById("ai-key")?.value.trim() || "";
+    m.draft = { baseUrl, model, apiKey };
     const pattern = originPattern(baseUrl);
     if (!pattern) {
-      m.error = "请输入有效的 HTTPS 接口地址（本机可用 http://localhost 或 http://127.0.0.1）";
+      m.error = t("invalidEndpoint");
       m.notice = null;
       renderModal();
       return;
     }
     try {
-      const granted = await chrome.permissions.request({ origins: [pattern] });
-      if (!granted) {
-        m.error = "需要授权访问该 AI 接口地址";
-        m.notice = null;
-        renderModal();
-        return;
+      let alreadyGranted = false;
+      try {
+        alreadyGranted = await chrome.permissions.contains({ origins: [pattern] });
+      } catch {}
+      if (!alreadyGranted) {
+        const granted = await chrome.permissions.request({ origins: [pattern] });
+        if (!granted) {
+          m.error = t("permissionEndpointRequired");
+          m.notice = null;
+          renderModal();
+          return;
+        }
       }
     } catch (err) {
-      m.error = err?.message || "无法申请接口访问权限";
+      m.error = err?.message || t("permissionEndpointFailed");
       m.notice = null;
       renderModal();
       return;
     }
     const res = await send({ type: "saveAiSettings", baseUrl, model, apiKey });
     if (!res.ok) {
-      m.error = res.error || "保存失败";
+      m.error = res.error || t("saveFailed");
       m.notice = null;
       renderModal();
       return;
     }
     m.settings = res.settings;
+    m.draft = null;
     if (!res.settings.hasKey) {
       m.showSettings = true;
-      m.error = "请输入 API Key";
+      m.error = t("apiKeyRequired");
       m.notice = null;
       renderModal();
       return;
     }
     m.showSettings = false;
     m.error = null;
-    m.notice = "AI 设置已保存";
+    m.notice = t("aiSettingsSaved");
     renderModal();
-    showToast("AI 设置已保存");
+    showToast(t("aiSettingsSaved"));
   }
 
   async function runAi() {
@@ -1067,7 +1094,7 @@
     if (res.ok) {
       ui.modal.plan = res.plan;
     } else {
-      ui.modal.error = res.error || "AI 分析失败";
+      ui.modal.error = res.error || t("aiAnalysisFailed");
     }
     renderModal();
   }
@@ -1179,20 +1206,20 @@
     if (action === "add-rule") {
       const keyword = document.getElementById("rule-keyword-input")?.value.trim() || "";
       const folderId = document.getElementById("rule-folder-select")?.value || "";
-      if (!keyword || !folderId) return showToast("请输入关键词并选择目标文件夹");
+      if (!keyword || !folderId) return showToast(t("ruleInputRequired"));
       const next = [...customRules, { id: `r_${Date.now().toString(36)}`, keyword, folderId }];
       const res = await send({ type: "saveCustomRules", rules: next });
-      if (!res.ok) return showToast(res.error || "保存规则失败");
+      if (!res.ok) return showToast(res.error || t("ruleSaveFailed"));
       customRules = res.rules;
       renderModal();
-      showToast("已添加规则");
+      showToast(t("ruleAdded"));
       return;
     }
     if (action === "delete-rule") {
       const id = actionEl.dataset.id;
       const next = customRules.filter((r) => r.id !== id);
       const res = await send({ type: "saveCustomRules", rules: next });
-      if (!res.ok) return showToast(res.error || "删除规则失败");
+      if (!res.ok) return showToast(res.error || t("ruleDeleteFailed"));
       customRules = res.rules;
       renderModal();
       return;
@@ -1217,7 +1244,7 @@
       const folderId = actionEl.dataset.folder || null;
       const ids = [...ui.selected];
       const res = await send({ type: "batchMoveChannels", channelIds: ids, folderId });
-      if (!res.ok) return showToast(res.error || "批量移动失败");
+      if (!res.ok) return showToast(res.error || t("batchMoveFailed"));
       state = res.state;
       ui.selected.clear();
       ui.lastSelectedId = null;
@@ -1225,29 +1252,29 @@
       renderModal();
       await syncUndoStatus();
       render();
-      showToast(`已移动 ${res.moved || 0} 个频道`, Boolean(res.moved));
+      showToast(t("movedChannelsToast", { count: res.moved || 0 }), Boolean(res.moved));
       return;
     }
     if (action === "batch-lock" || action === "batch-unlock") {
       const locked = action === "batch-lock";
       const ids = [...ui.selected];
       const res = await send({ type: "batchSetLock", channelIds: ids, locked });
-      if (!res.ok) return showToast(res.error || "操作失败");
+      if (!res.ok) return showToast(res.error || t("operationFailed"));
       state = res.state;
       ui.selected.clear();
       ui.lastSelectedId = null;
       await syncUndoStatus();
       render();
-      showToast(locked ? `已锁定 ${res.changed || 0} 个频道` : `已解锁 ${res.changed || 0} 个频道`, Boolean(res.changed));
+      showToast(locked ? t("lockedChannelsToast", { count: res.changed || 0 }) : t("unlockedChannelsToast", { count: res.changed || 0 }), Boolean(res.changed));
       return;
     }
     if (action === "reapply-rules") {
       const res = await send({ type: "reapplyRules" });
-      if (!res.ok) return showToast(res.error || "规则分类失败");
+      if (!res.ok) return showToast(res.error || t("ruleApplyFailed"));
       state = res.state;
       await syncUndoStatus();
       render();
-      showToast(res.matched ? `规则已归类 ${res.matched} 个频道` : "没有匹配到可归类的未分类频道", Boolean(res.matched));
+      showToast(res.matched ? t("ruleMatchedToast", { count: res.matched }) : t("ruleNoMatch"), Boolean(res.matched));
       return;
     }
     if (action === "dismiss-mcp-banner") {
@@ -1283,7 +1310,7 @@
     }
     if (action === "copy-mcp-config") {
       const ok = await copyText(mcpConfigText());
-      showToast(ok ? "MCP 配置代码已复制" : "复制失败，请手动选择配置代码");
+      showToast(ok ? t("mcpConfigCopied") : t("mcpConfigCopyFailed"));
       return;
     }
     if (action === "save-mcp") {
@@ -1294,21 +1321,27 @@
       if (enabled) {
         const pattern = originPattern(url);
         if (!pattern) {
-          ui.modal.error = "MCP 桥接地址只能是本机 http://127.0.0.1:端口 或 http://localhost:端口";
+          ui.modal.error = t("mcpUrlInvalid");
           ui.modal.notice = null;
           renderModal();
           return;
         }
         try {
-          const granted = await chrome.permissions.request({ origins: [pattern] });
-          if (!granted) {
-            ui.modal.error = "需要授权访问本地 MCP 桥接地址";
-            ui.modal.notice = null;
-            renderModal();
-            return;
+          let alreadyGranted = false;
+          try {
+            alreadyGranted = await chrome.permissions.contains({ origins: [pattern] });
+          } catch {}
+          if (!alreadyGranted) {
+            const granted = await chrome.permissions.request({ origins: [pattern] });
+            if (!granted) {
+              ui.modal.error = t("mcpPermissionRequired");
+              ui.modal.notice = null;
+              renderModal();
+              return;
+            }
           }
         } catch (err) {
-          ui.modal.error = err?.message || "无法申请本地接口访问权限";
+          ui.modal.error = err?.message || t("mcpPermissionFailed");
           ui.modal.notice = null;
           renderModal();
           return;
@@ -1317,23 +1350,23 @@
       const res = await send({ type: "saveMcpSettings", enabled, url, entry });
       if (!ui.modal || ui.modal.type !== "ai" || ui.modal.mode !== "mcp") return;
       if (!res.ok) {
-        ui.modal.error = res.error || "保存失败";
+        ui.modal.error = res.error || t("saveFailed");
         ui.modal.notice = null;
         renderModal();
         return;
       }
       ui.modal.mcpSettings = res.settings;
-      mcpEntry = res.settings.entry || DEFAULT_MCP_ENTRY;
+      mcpEntry = res.settings.entry || t("defaultMcpEntry");
       ui.modal.error = null;
-      ui.modal.notice = "MCP 设置已保存";
+      ui.modal.notice = t("mcpSettingsSaved");
       renderModal();
-      showToast("MCP 设置已保存");
+      showToast(t("mcpSettingsSaved"));
       setTimeout(async () => {
         if (!ui.modal || ui.modal.type !== "ai" || ui.modal.mode !== "mcp") return;
         const latest = await send({ type: "getMcpSettings" });
         if (latest.ok && ui.modal && ui.modal.type === "ai" && ui.modal.mode === "mcp") {
           ui.modal.mcpSettings = latest.settings;
-          mcpEntry = latest.settings.entry || DEFAULT_MCP_ENTRY;
+          mcpEntry = latest.settings.entry || t("defaultMcpEntry");
           renderModal();
         }
       }, 1800);
@@ -1377,10 +1410,10 @@
       if (!channel) return;
       const wasLocked = channel.locked;
       const res = await send({ type: "setLock", channelId: channel.id, locked: !wasLocked });
-      if (!res.ok) return showToast(res.error || "操作失败");
+      if (!res.ok) return showToast(res.error || t("operationFailed"));
       state = res.state;
       refreshLibraryView();
-      showToast(wasLocked ? `已解除锁定「${channel.name}」` : `已锁定「${channel.name}」`);
+      showToast(wasLocked ? t("unlockedChannelToast", { name: channel.name }) : t("lockedChannelToast", { name: channel.name }));
       return;
     }
     if (action === "submit-folder") {
@@ -1389,26 +1422,26 @@
       if (mode === "new") {
         const parentId = document.getElementById("folder-parent-select")?.value || null;
         const res = await send({ type: "createFolder", name, parentId });
-        if (!res.ok) return showToast(res.error || "创建失败");
+        if (!res.ok) return showToast(res.error || t("createFailed"));
         state = res.state;
         if (parentId) ui.expanded.add(parentId);
         ui.scope = res.folder.id;
         ui.modal = null;
         renderModal();
         refreshLibraryView({ fullContent: true });
-        showToast(`已新建「${res.folder.name}」`);
+        showToast(t("folderCreatedToast", { name: res.folder.name }));
       } else {
         const folderId = actionEl.dataset.id;
         const parentId = document.getElementById("folder-parent-select")?.value || null;
         const res = await send({ type: "updateFolder", id: folderId, name, parentId });
-        if (!res.ok) return showToast(res.error || "保存失败");
+        if (!res.ok) return showToast(res.error || t("saveFailed"));
         state = res.state;
         if (parentId) ui.expanded.add(parentId);
         ui.modal = null;
         renderModal();
         await syncUndoStatus();
         render();
-        showToast("已保存文件夹");
+        showToast(t("folderSavedToast"));
       }
       return;
     }
@@ -1417,13 +1450,13 @@
       const folder = Core.folderById(state.folders, id);
       const fallback = folder?.parentId || "all";
       const res = await send({ type: "deleteFolder", id });
-      if (!res.ok) return showToast(res.error || "删除失败");
+      if (!res.ok) return showToast(res.error || t("deleteFailed"));
       state = res.state;
       ui.modal = null;
       ui.scope = fallback;
       renderModal();
       refreshLibraryView({ fullContent: true });
-      showToast(`已删除文件夹`, true);
+      showToast(t("folderDeletedToast"), true);
       return;
     }
     if (action === "pick-folder") {
@@ -1431,26 +1464,26 @@
       const folderId = actionEl.dataset.folder || null;
       const channel = state.channels[channelId];
       const res = await send({ type: "moveChannel", channelId, folderId });
-      if (!res.ok) return showToast(res.error || "移动失败");
+      if (!res.ok) return showToast(res.error || t("moveFailed"));
       state = res.state;
       ui.modal = null;
       renderModal();
       refreshLibraryView();
-      showToast(`已移动「${channel?.name || ""}」`);
+      showToast(t("movedChannelToast", { name: channel?.name || "" }));
       return;
     }
     if (action === "export-backup") {
       download(`tubenest-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(Core.exportLibrary(state), null, 2));
       ui.modal = null;
       renderModal();
-      showToast("已导出备份");
+      showToast(t("backupExported"));
       return;
     }
     if (action === "export-task" || action === "export-task-from-ai") {
       download(`tubenest-ai-task-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(Core.buildAiTask(state), null, 2));
       ui.modal = null;
       renderModal();
-      showToast("已导出 AI 任务包");
+      showToast(t("taskExported"));
       return;
     }
     if (action === "apply-plan") {
@@ -1469,7 +1502,7 @@
         };
       }
       const res = await send({ type: "applyPlan", plan: filteredPlan });
-      if (!res.ok) return showToast(res.error || "应用失败");
+      if (!res.ok) return showToast(res.error || t("applyFailed"));
       state = res.state;
       ui.modal = null;
       ui.selected.clear();
@@ -1478,7 +1511,7 @@
       renderModal();
       await syncUndoStatus();
       render();
-      showToast(`已整理 ${res.applied} 个频道`, true);
+      showToast(t("organizedToast", { count: res.applied }), true);
       return;
     }
     if (action === "apply-import") {
@@ -1486,21 +1519,22 @@
       const mode = actionEl.dataset.mode === "replace" ? "replace" : "merge";
       if (!data) return;
       const res = await send({ type: "importLibrary", data, mode });
-      if (!res.ok) return showToast(res.error || "导入失败");
+      if (!res.ok) return showToast(res.error || t("importFailed"));
       state = res.state;
       ui.modal = null;
       render();
-      showToast(mode === "replace" ? "已替换导入" : "已合并导入", true);
+      showToast(mode === "replace" ? t("importReplaced") : t("importMerged"), true);
       return;
     }
     if (action === "undo") {
       const res = await send({ type: "undo" });
-      if (!res.ok) return showToast(res.error || "无法撤销");
+      if (!res.ok) return showToast(res.error || t("undoFailed"));
       state = res.state;
       undoStatus = { count: res.undoCount ?? 0, lastLabel: res.lastUndoLabel || "" };
+      mcpLastPlan = null;
       ui.selected.clear();
       render();
-      showToast(`已撤销：${res.undoneLabel || "上一次操作"}`);
+      showToast(t("undoneToast", { label: res.undoneLabel || t("lastOperation") }));
       return;
     }
     if (action === "save-ai") {
@@ -1513,30 +1547,41 @@
       const model = document.getElementById("ai-model")?.value.trim() || ui.modal.settings?.model || "gpt-4o-mini";
       const res = await send({ type: "saveAiSettings", baseUrl, model, clearKey: true });
       if (!res.ok) {
-        ui.modal.error = res.error || "清除失败";
+        ui.modal.error = res.error || t("clearKeyFailed");
         ui.modal.notice = null;
         renderModal();
         return;
       }
       ui.modal.settings = res.settings;
+      ui.modal.draft = null;
       ui.modal.showSettings = true;
       ui.modal.error = null;
-      ui.modal.notice = "已清除本地保存的 API Key";
+      ui.modal.notice = t("keyCleared");
       renderModal();
       return;
     }
     if (action === "test-ai") {
       if (!ui.modal || ui.modal.type !== "ai") return;
       const baseUrl = document.getElementById("ai-base-url")?.value.trim() || "";
+      const model = document.getElementById("ai-model")?.value.trim() || "";
       const apiKey = document.getElementById("ai-key")?.value.trim() || "";
+      ui.modal.draft = { baseUrl, model, apiKey };
       const res = await send({ type: "testAi", baseUrl, apiKey });
-      ui.modal.error = res.ok ? null : res.error || "连接失败";
-      ui.modal.notice = res.ok ? `连接成功${res.modelCount !== undefined ? `（${res.modelCount} 个模型）` : ""}` : null;
+      ui.modal.error = res.ok ? null : res.error || t("connectionFailed");
+      ui.modal.notice = res.ok ? (res.modelCount !== undefined ? t("connectedModels", { count: res.modelCount }) : t("connectionSuccess")) : null;
       renderModal();
       return;
     }
     if (action === "toggle-ai-settings") {
       if (!ui.modal || ui.modal.type !== "ai") return;
+      const baseEl = document.getElementById("ai-base-url");
+      if (baseEl) {
+        ui.modal.draft = {
+          baseUrl: baseEl.value.trim(),
+          model: document.getElementById("ai-model")?.value.trim() || "",
+          apiKey: document.getElementById("ai-key")?.value.trim() || "",
+        };
+      }
       ui.modal.showSettings = !ui.modal.showSettings;
       ui.modal.error = null;
       ui.modal.notice = null;
@@ -1617,12 +1662,12 @@
       ids.length > 1
         ? await send({ type: "batchMoveChannels", channelIds: ids, folderId })
         : await send({ type: "moveChannel", channelId, folderId });
-    if (!res.ok) return showToast(res.error || "移动失败");
+    if (!res.ok) return showToast(res.error || t("moveFailed"));
     state = res.state;
     if (ids.length > 1) ui.selected.clear();
     await syncUndoStatus();
     render();
-    showToast(ids.length > 1 ? `已移动 ${res.moved || 0} 个频道` : `已移动「${state.channels[channelId]?.name || ""}」`, true);
+    showToast(ids.length > 1 ? t("movedChannelsToast", { count: res.moved || 0 }) : t("movedChannelToast", { name: state.channels[channelId]?.name || "" }), true);
   });
   document.addEventListener("dragend", () => {
     draggedChannelId = null;
@@ -1664,12 +1709,12 @@
       if (raw?.format === "tubenest/plan") ui.modal = { type: "import-plan", plan: raw };
       else if (raw?.format === "tubenest/library") ui.modal = { type: "import-library", data: raw };
       else {
-        showToast("无法识别的文件格式");
+        showToast(t("unrecognizedFile"));
         return;
       }
       renderModal();
     } catch {
-      showToast("导入失败：不是有效的 JSON 文件");
+      showToast(t("invalidJsonImport"));
     }
   });
 
@@ -1700,7 +1745,7 @@
       I18n ? I18n.syncFromStorage() : Promise.resolve(),
     ]);
     if (!res.ok) {
-      document.getElementById("app").innerHTML = `<div class="list-empty"><strong>无法读取频道库</strong><span>${esc(res.error || "")}</span></div>`;
+      document.getElementById("app").innerHTML = `<div class="list-empty"><strong>${esc(t("libraryReadFailed"))}</strong><span>${esc(res.error || "")}</span></div>`;
       return;
     }
     state = res.state;

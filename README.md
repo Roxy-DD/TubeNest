@@ -7,7 +7,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)](extension/manifest.json)
 
-**TubeNest** 是一个**零构建、本地优先**的 Chrome / Edge Manifest V3 扩展。它直接挂载在 YouTube 原生左侧导航栏内部，将订阅列表组织成可嵌套的文件夹，支持侧边栏即时搜索、整理中心批量管理、本地规则分类、AI 双模式（API Key 直连 / MCP 外部 AI）、多步撤销以及 JSON 备份恢复。
+**TubeNest** 是一个**零构建、本地优先**的 Chrome / Edge Manifest V3 扩展。它直接挂载在 YouTube 原生左侧导航栏内部，将订阅列表组织成可嵌套的文件夹，支持侧边栏即时搜索、整理中心批量管理、自定义规则分类、AI 双模式（API Key 直连 / MCP 外部 AI）、多步撤销、中英文界面以及 JSON 备份恢复。
 
 所有订阅、文件夹、设置和 API Key 仅保存在浏览器本地（`chrome.storage.local`），不经过任何 TubeNest 服务器。
 
@@ -28,10 +28,11 @@
 - **快捷移动与安全恢复**：侧边栏内可直接移动频道（超过 6 个文件夹时自动出现搜索框）；按 `Escape` 仅关闭弹窗不会误隐藏面板；点击右上角 `×` 恢复原生侧边栏后，左上角会保留悬浮恢复按钮（`TubeNest`），一键切回无需刷新。
 
 ### 整理中心
-- **嵌套文件夹管理**：内置 5 个顶层分类和 13 个子文件夹；支持新建、重命名、**修改父文件夹**（防循环引用）和删除（频道自动回退至父级或未分类）。
+- **嵌套文件夹管理**：全新安装从**空文件夹列表**开始（不再强制注入预设分类，已有旧数据的文件夹保持不变）；支持新建、重命名、**修改父文件夹**（防循环引用）和删除（频道自动回退至父级或未分类）。
 - **批量操作**：每行支持多选框、**Shift 连选**、表头全选，搭配浮动操作栏一键批量移动、批量锁定或解锁。
 - **多维筛选与排序**：支持按状态与来源筛选（`全部 / 未分类 / 已锁定 / 规则 / AI / 人工`），按 `默认 / 名称 / 最近新增` 排序；频道头像和名称可直接点击跳转至 YouTube 主页。
-- **本地规则重跑**：随时点击「规则分类」，对未分类且未锁定的频道重新应用内置关键词规则。
+- **关键词规则**：自定义规则（关键词 → 目标文件夹）优先于内置规则，会在同步新订阅与点击「规则分类」时生效；内置关键词规则仅对存在对应文件夹 ID 的状态（旧用户或导入的模板）有效，新安装建议使用自定义规则或 AI 整理。
+- **中英文界面**：整理中心与 YouTube 侧边栏的主要静态文案、弹窗与操作提示支持中文 / English 实时切换（顶栏语言选择器）；Service Worker 校验与共享核心返回的底层错误原文仍为中文。
 - **多步撤销栈**：后台保留最近 **10 步**带操作描述的撤销记录，顶栏提供常驻撤销按钮。
 - **键盘快捷键**：`/` 或 `Ctrl+K` 快速聚焦搜索框；新建/编辑文件夹弹窗支持 `Enter` 提交、`Esc` 关闭。
 - **空状态引导与导入导出**：支持 `tubenest/library` 备份 JSON（合并 / 替换）与 `tubenest/ai-task` 任务包。
@@ -76,7 +77,7 @@ cd TubeNest
 
 ### 首次使用
 
-安装启用后打开 `https://www.youtube.com/` 即可自动生效，扩展会自动展开原生订阅列表、同步全部频道并用内置规则初筛，无法判断的进入「未分类」。
+安装启用后打开 `https://www.youtube.com/` 即可自动生效，扩展会自动展开原生订阅列表并同步全部频道。全新安装没有预设文件夹，所有新频道初始进入「未分类」；你可以新建文件夹后配置自定义关键词规则、使用 AI 整理自动建目录，或从备份导入已有分类。
 
 - **临时停用**：点击面板右上角 `×` 可切换回原生侧边栏，点击左上角 `TubeNest` 悬浮按钮即可恢复；
 - **URL 会话开关**：打开 `?tubenest=0` 可在当前标签页会话停用，`?tubenest=1` 重新启用。
@@ -144,7 +145,8 @@ TubeNest/
 ├── extension/                 # Chrome MV3 扩展本体（零构建直接加载）
 │   ├── manifest.json          # MV3 声明、权限、脚本入口
 │   ├── activation.js          # document_start 记录可选 ?tubenest=0/1 开关
-│   ├── shared.js              # 纯逻辑：默认文件夹、规则、批量操作、方案校验、导入导出
+│   ├── shared.js              # 纯逻辑：默认文件夹模板、规则、批量操作、方案校验、导入导出
+│   ├── i18n.js / _locales/    # 中英文运行时文案与 MV3 本地化名称/描述
 │   ├── background.js          # Service Worker：状态缓存、多步撤销栈、AI 分批请求、MCP 长轮询
 │   ├── content.js / .css      # YouTube 侧边栏注入、搜索、状态持久化与恢复按钮
 │   ├── manager.html/.js/.css  # 整理中心、批量操作、AI 双模式弹窗、筛选排序与预览
@@ -156,6 +158,7 @@ TubeNest/
 │   ├── check.mjs              # 跨平台版本号一致性与全量 JS/MJS 语法检查
 │   ├── e2e-extension.mjs      # 真实 youtube.com 浏览器 E2E 测试
 │   ├── benchmark-performance.mjs  # 共享逻辑热路径性能基准
+│   ├── benchmark-browser.mjs  # Chrome/Edge 端到端渲染、DOM 与搜索性能基准
 │   ├── pack-crx.mjs           # CRX3 签名打包脚本
 │   ├── generate-icons.py      # 图标生成脚本（Pillow + numpy）
 │   └── inspect-youtube.mjs    # 开发诊断：检查真实 YouTube DOM 结构
@@ -182,30 +185,42 @@ npm test           # 运行单元测试（shared / background / mcp）
 npm run test:e2e   # 运行浏览器 E2E（访问真实 youtube.com）
 npm run test:all   # 依次运行 check、unit、e2e
 npm run bench      # 运行 174 / 1000 / 5000 频道性能基准
+npm run bench:browser  # 真实浏览器中测量整理中心首屏、DOM、搜索与筛选
 npm run build:crx  # 本地打包签名 CRX3（需本机 Chrome / Edge）
 ```
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在 push 到 `main`、PR 和手动触发时运行（纯文档与预览图变更通过 `paths-ignore` 自动跳过）：
 
-1. **check**：执行 `npm run check`（版本号一致性 + 语法检查）；
+1. **check**：执行 `npm run check`（package/manifest/MCP 版本一致、manifest 引用文件、locale、i18n 中英文 key 对齐与全量语法）并运行 `npm run bench` 冒烟；
 2. **unit**：在 Ubuntu 与 Windows 上运行 Node 22 单元测试；
-3. **e2e**：在 Ubuntu Chrome for Testing 上运行真实 YouTube 扩展 E2E（仅在失败或 push 到 `main` 时上传截图）；
+3. **e2e**：在 Ubuntu Chrome for Testing 上运行真实 YouTube 扩展 E2E 与 `npm run bench:browser`（仅在失败或 push 到 `main` 时上传截图）；
 4. **package**：打包 `tubenest-v<version>.zip`（配置 `TUBENEST_CRX_KEY` secret 时同时签出 `.crx`），生成 `SHA256SUMS.txt` 并写入运行摘要；
 5. **release**：仅对 `main` 的 push 执行，当 `v<version>` 标签尚不存在时自动发布 GitHub Release 并附加全部产物与校验和。
 
 ## 性能基准
 
-运行 `npm run bench` 可复测不同订阅规模下共享逻辑的平均耗时（Node 22，单位 ms）：
+运行 `npm run bench` 可复测不同订阅规模下共享逻辑的平均耗时；`npm run bench:browser` 会在真实 Chrome/Edge 中加载未打包扩展，测量整理中心首屏、DOM、搜索与筛选（Node 22，单位 ms，数值越小越好）。
 
 | 规模 | 指标 | 优化前 | 优化后 | 提升 |
 | --- | --- | ---: | ---: | ---: |
-| 174 频道 | `normalizeState` | 1.353 ms | 0.214 ms | ~6.3× |
-| 174 频道 | `syncChannels`（无变化） | 0.913 ms | 0.293 ms | ~3.1× |
-| 174 频道 | `moveChannel` | 0.858 ms | 0.004 ms | ~200× |
-| 174 频道 | `folderCount` × 全部文件夹 | 0.590 ms | 0.004 ms | ~140× |
-| 1000 频道 | `normalizeState` | 49.97 ms | 1.813 ms | ~27.6× |
-| 5000 频道 | `normalizeState` | 1573.4 ms | 6.786 ms | ~232× |
+| 174 频道 | `normalizeState` | 1.353 ms | 0.391 ms | ~3.5× |
+| 174 频道 | `syncChannels`（无变化） | 0.913 ms | 0.244 ms | ~3.7× |
+| 174 频道 | `moveChannel` | 0.858 ms | 0.006 ms | ~140× |
+| 174 频道 | `folderCount` × 全部文件夹 | 0.590 ms | 0.008 ms | ~70× |
+| 1000 频道 | `normalizeState` | 49.97 ms | 1.026 ms | ~49× |
+| 5000 频道 | `normalizeState` | 1573.4 ms | 8.186 ms | ~192× |
+| 5000 频道 | `syncChannels`（无变化） | 25.72 ms | 7.714 ms | ~3.3× |
 | 5000 频道 | `folderCount` × 全部文件夹 | 43.21 ms | 0.001 ms | >10000× |
+
+浏览器性能基准（本机 Chrome/Edge 无头实测，首屏约 92 行虚拟窗口；绝对毫秒受机器影响，关注随规模变化趋势与 DOM 规模）：
+
+| 频道数 | 首屏加载（优化前 → 后） | DOM 节点数（前 → 后） | 实际渲染行（前 → 后） | 筛选耗时（前 → 后） |
+| ---: | ---: | ---: | ---: | ---: |
+| 174 | 401 → 376 ms | 4163 → 2361 | 174 → 92 | 21.4 → 20.6 ms |
+| 1000 | 663 → 365 ms | 22473 → 2424 | 1000 → 92 | 43.9 → 47.1 ms |
+| 5000 | 2143 → 358 ms | 111140 → 2424 | 5000 → 92 | 110.6 → 56.6 ms |
+
+本轮浏览器优化的关键点：整理中心初始渲染 / 整页重绘此前绕过窗口化，直接把全部频道行写入 DOM；现在频道数超过 120 时首屏也只挂载虚拟窗口并随滚动更新。
 
 ## 数据与隐私
 
@@ -216,8 +231,8 @@ npm run build:crx  # 本地打包签名 CRX3（需本机 Chrome / Edge）
 ## 已知边界
 
 - 订阅读取依赖 YouTube 当前 DOM（`ytd-guide-renderer` 与原生订阅列表），YouTube 大改版后可能需要更新选择器。
-- 尚未实现官方 YouTube Data API / OAuth、拖拽排序、多账号隔离以及多语言（i18n）。
-- 主动取消订阅的频道目前不会自动删除（避免懒加载读取不全导致误删）。
+- 尚未实现官方 YouTube Data API / OAuth、文件夹/频道的拖拽排序（当前支持把频道拖到文件夹完成移动）以及多账号隔离；i18n 覆盖整理中心与侧边栏主要界面文案，底层校验/Service Worker 错误提示仍为中文。
+- 完整同步（在 `/feed/channels` 手动刷新）会把未出现的频道标记为已取关并隐藏（可撤销），但不会物理删除，避免懒加载读取不全导致误删。
 
 ## 支持作者与贡献
 

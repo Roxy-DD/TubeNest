@@ -6,7 +6,9 @@ const require = createRequire(import.meta.url);
 const Core = require("../extension/shared.js");
 
 function makeState(channelCount) {
-  const folders = Core.createInitialState().folders;
+  // createInitialState() is intentionally empty for new installs; use the
+  // exported default template so the benchmark still exercises nested folders.
+  const folders = Core.normalizeState({ folders: Core.DEFAULT_FOLDERS, channels: {} }).folders;
   const leaves = folders.filter((f) => f.parentId);
   const channels = {};
   const ts = Date.now();

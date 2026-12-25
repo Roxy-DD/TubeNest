@@ -618,6 +618,8 @@ async function handleMessage(message) {
         if (stack.length) await chrome.storage.local.set({ [UNDO_KEY]: { stack, savedAt: Date.now() } });
         else await chrome.storage.local.remove(UNDO_KEY);
         await persistState(restored);
+        // Undoing may revert an MCP-applied plan; the old "applied" banner would be stale.
+        await chrome.storage.local.remove(MCP_LAST_PLAN_KEY);
         const last = stack[stack.length - 1] || null;
         return {
           ok: true,

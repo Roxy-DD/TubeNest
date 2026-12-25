@@ -1,6 +1,6 @@
 {
   "name": "tubenest",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": true,
   "description": "TubeNest YouTube 订阅嵌套文件夹 Chrome 扩展",
   "license": "AGPL-3.0-only",
@@ -21,6 +21,7 @@
     "test:e2e": "node scripts/e2e-extension.mjs",
     "test:all": "node scripts/check.mjs && node --test tests/shared.test.mjs tests/background.test.mjs tests/mcp.test.mjs && node scripts/e2e-extension.mjs",
     "bench": "node scripts/benchmark-performance.mjs",
+    "bench:browser": "node scripts/benchmark-browser.mjs",
     "build:crx": "node scripts/pack-crx.mjs"
   }
 }
